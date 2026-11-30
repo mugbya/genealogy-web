@@ -1,0 +1,386 @@
+{% extends "base.html" %}
+{% block title %}{{ tree['name'] }} · {{ site_name }}{% endblock %}
+
+{% block content %}
+<div class="tree-head">
+    <div>
+        <h1>{{ tree['name'] }}</h1>
+        <div class="tree-badges">
+            {% if tree['is_public'] %}
+            <span class="badge text-bg-success"><i class="bi bi-eye"></i> 公共只读</span>
+            {% else %}
+            <span class="badge text-bg-light border">私人族谱</span>
+            {% endif %}
+            {% if tree['surname'] %}
+            <span class="badge text-bg-light border">{{ tree['surname'] }}氏</span>
+            {% endif %}
+            {% if not editable and not tree['is_public'] %}
+            <span class="badge text-bg-warning">只读</span>
+            {% endif %}
+        </div>
+        {% if tree['description'] %}
+        <p class="text-muted small mt-2 mb-0">{{ tree['description'] }}</p>
+        {% endif %}
+        <div class="tree-summary" id="treeSummary">
+            <span class="stat-pill"><strong data-stat="total">{{ stats.total }}</strong> 位成员</span>
+            <span class="stat-pill"><strong data-stat="generations">{{ stats.generations }}</strong> 代</span>
+            <span class="stat-pill">男 <strong data-stat="male">{{ stats.male }}</strong> · 女 <strong data-stat="female">{{ stats.female }}</strong></span>
+        </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('index') }}">
+            <i class="bi bi-house"></i> 首页
+        </a>
+        {% if editable %}
+        <a class="btn btn-outline-brand btn-sm" href="{{ url_for('my_trees_page') }}">
+            <i class="bi bi-collection"></i> 我的族谱
+        </a>
+        {% endif %}
+        <div class="dropdown">
+            <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="dropdown">
+                <i class="bi bi-box-arrow-up"></i> 导出 / 导入
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="{{ url_for('export_csv', tree_id=tree['id']) }}">
+                    <i class="bi bi-filetype-csv"></i> 导出 CSV（可导入桌面版）</a></li>
+                <li><a class="dropdown-item" href="{{ url_for('export_json', tree_id=tree['id']) }}">
+                    <i class="bi bi-filetype-json"></i> 导出 JSON 备份</a></li>
+                <li><a class="dropdown-item" href="{{ url_for('download_import_template') }}">
+                    <i class="bi bi-download"></i> 下载导入模板</a></li>
+                {% if editable %}
+                <li><hr class="dropdown-divider"></li>
+                <li><button class="dropdown-item" data-bs-toggle="modal" data-bs-target="#importModal">
+                    <i class="bi bi-upload"></i> 从 CSV 导入成员</button></li>
+                <li><button class="dropdown-item" data-bs-toggle="modal" data-bs-target="#treeSettingsModal">
+                    <i class="bi bi-gear"></i> 族谱设置</button></li>
+                {% endif %}
+            </ul>
+        </div>
+    </div>
+</div>
+
+{% if tree['is_public'] %}
+<div class="readonly-banner mb-3">
+    <i class="bi bi-info-circle"></i>
+    <span>这是公共族谱，所有人可见但不可编辑。想管理自己家族？<a href="{{ url_for('register_page') if not current_user else url_for('my_trees_page') }}">{{ '注册一个账号' if not current_user else '去我的族谱' }}</a>。</span>
+</div>
+{% endif %}
+
+<div class="workbench">
+    <!-- 左侧：成员列表 + 详情 -->
+    <div class="d-flex flex-column gap-3">
+        <div class="panel">
+            <div class="panel-head">
+                <span><i class="bi bi-people"></i> 成员</span>
+                {% if editable %}
+                <button class="btn btn-brand btn-sm" id="btnAddMember">
+                    <i class="bi bi-plus-lg"></i> 添加
+                </button>
+                {% endif %}
+            </div>
+            <div class="p-2 border-bottom">
+                <input class="form-control form-control-sm" id="memberSearch"
+                       placeholder="搜索姓名 / 字辈 / 籍贯" autocomplete="off">
+            </div>
+            <div class="member-list" id="memberList">
+                {% for m in members %}
+                <div class="member-item" data-member-id="{{ m['id'] }}"
+                     data-search="{{ (m['name'] ~ ' ' ~ (m['generation_word'] or '') ~ ' ' ~ (m['birth_place'] or '') ~ ' ' ~ (m['occupation'] or ''))|lower }}">
+                    <span class="member-avatar {{ m['gender'] }}">{{ m['name'][:1] }}</span>
+                    <span class="min-w-0">
+                        <span class="m-name d-block text-truncate">{{ m['name'] }}</span>
+                        <span class="m-meta">
+                            {{ '男' if m['gender'] == 'male' else '女' }}
+                            {% if m['birth_date'] %} · {{ m['birth_date'][:4] }}{% endif %}
+                            {% if m['is_deceased'] %} · 已故{% endif %}
+                        </span>
+                    </span>
+                    <span class="gen-badge">{{ m['generation'] or '?' }}世</span>
+                </div>
+                {% else %}
+                <div class="p-4 text-center text-muted small">
+                    还没有成员{% if editable %}，点「添加」录入第一位{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="panel detail-card" id="detailPanel" hidden>
+            <div class="panel-head">
+                <span><i class="bi bi-person-vcard"></i> 成员详情</span>
+                <div class="d-flex gap-1">
+                    {% if editable %}
+                    <button class="btn btn-sm btn-outline-brand" id="btnEditMember" hidden>
+                        <i class="bi bi-pencil"></i> 编辑
+                    </button>
+                    {% endif %}
+                    <button class="btn btn-sm btn-light" id="btnCloseDetail" aria-label="关闭">
+                        <i class="bi bi-x-lg"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="panel-body" id="detailBody"></div>
+        </div>
+    </div>
+
+    <!-- 右侧：族谱树画布 -->
+    <div class="panel canvas-panel">
+        <div class="tree-toolbar">
+            <div class="dropdown">
+                <button class="btn btn-light dropdown-toggle" data-bs-toggle="dropdown">
+                    <i class="bi bi-crosshair"></i> <span id="rootLabel">全部</span>
+                </button>
+                <ul class="dropdown-menu" id="rootMenu">
+                    <li><button class="dropdown-item active" data-root="all">全部（{{ tree_data|length }} 支）</button></li>
+                    {% for root in tree_data %}
+                    <li><button class="dropdown-item" data-root="{{ root['member']['id'] }}">
+                        {{ root['member']['name'] }} 一支（{{ root['member']['generation'] or 1 }}世）
+                    </button></li>
+                    {% endfor %}
+                </ul>
+            </div>
+            <div class="form-check form-switch mb-0 ms-1">
+                <input class="form-check-input" type="checkbox" id="toggleSpouse" checked>
+                <label class="form-check-label small" for="toggleSpouse">显示配偶</label>
+            </div>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="toggleName" checked>
+                <label class="form-check-label small" for="toggleName">显示生卒</label>
+            </div>
+            <span class="spacer"></span>
+            <button class="btn btn-light" id="btnZoomOut" title="缩小"><i class="bi bi-zoom-out"></i></button>
+            <span class="text-muted small" id="zoomLabel" style="min-width:3.2rem;text-align:center">100%</span>
+            <button class="btn btn-light" id="btnZoomIn" title="放大"><i class="bi bi-zoom-in"></i></button>
+            <button class="btn btn-light" id="btnFit" title="适应画布"><i class="bi bi-arrows-fullscreen"></i></button>
+            <button class="btn btn-light" id="btnExportPng" title="导出 PNG">
+                <i class="bi bi-image"></i> 导出图片
+            </button>
+        </div>
+        <div class="tree-canvas" id="treeCanvas">
+            <svg id="treeSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+            {% if not members %}
+            <div class="empty-tree" id="emptyHint">
+                <div>
+                    <i class="bi bi-diagram-3"></i>
+                    <p class="mb-1">族谱还是空的</p>
+                    <small>
+                        {% if editable %}
+                        先添加最年长的那位长辈，再逐步补配偶与子女；也可从 CSV 批量导入
+                        {% else %}
+                        暂无成员数据
+                        {% endif %}
+                    </small>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- 成员编辑弹窗 -->
+{% if editable %}
+<div class="modal fade" id="memberModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="memberForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="memberModalTitle">添加成员</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="id">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label">姓名 <span class="text-danger">*</span></label>
+                        <input class="form-control" name="name" required maxlength="40">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">姓氏</label>
+                        <input class="form-control" name="surname" maxlength="10"
+                               placeholder="留空自动取首字">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">性别</label>
+                        <select class="form-select" name="gender">
+                            <option value="male">男</option>
+                            <option value="female">女</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label">字辈</label>
+                        <input class="form-control" name="generation_word" maxlength="10">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label">出生日期</label>
+                        <input class="form-control" name="birth_date" maxlength="20"
+                               placeholder="1900-01-01 或 清光绪二十六年">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">逝世日期</label>
+                        <input class="form-control" name="death_date" maxlength="20">
+                    </div>
+                    <div class="col-md-4 d-flex align-items-end">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" name="is_deceased" id="fDeceased">
+                            <label class="form-check-label" for="fDeceased">已离世</label>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">籍贯</label>
+                        <input class="form-control" name="birth_place" maxlength="60">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">职业 / 身份</label>
+                        <input class="form-control" name="occupation" maxlength="60">
+                    </div>
+
+                    <div class="col-md-3 d-flex align-items-end">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="is_matrilocal" id="fMatrilocal">
+                            <label class="form-check-label" for="fMatrilocal">入赘</label>
+                        </div>
+                    </div>
+                    <div class="col-md-3 d-flex align-items-end">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="is_adopted_son" id="fAdoptedSon">
+                            <label class="form-check-label" for="fAdoptedSon">招夫养子</label>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label">排序权重</label>
+                        <input class="form-control" name="weight" type="number" value="0">
+                        <div class="form-hint">同辈内数字小的排在前面</div>
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label">生平简介</label>
+                        <textarea class="form-control" name="biography" rows="3"></textarea>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">突出事迹</label>
+                        <textarea class="form-control" name="remarkable_deeds" rows="2"></textarea>
+                    </div>
+
+                    <div class="col-12" id="relationSection" hidden>
+                        <hr>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-semibold"><i class="bi bi-diagram-2"></i> 关系</span>
+                            <span class="form-hint">父母关系决定代数，配偶关系成对展示</span>
+                        </div>
+                        <div id="relationEditor" class="d-flex flex-column gap-2"></div>
+                        <div class="row g-2 mt-1">
+                            <div class="col-md-4">
+                                <select class="form-select form-select-sm" id="relType">
+                                    <option value="father">父亲</option>
+                                    <option value="mother">母亲</option>
+                                    <option value="spouse">配偶</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <select class="form-select form-select-sm" id="relTarget"></select>
+                            </div>
+                            <div class="col-md-2">
+                                <select class="form-select form-select-sm" id="relTag">
+                                    <option value="">无标签</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <button type="button" class="btn btn-sm btn-outline-brand w-100"
+                                        id="btnAddRelation">添加关系</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-danger btn-sm me-auto"
+                        id="btnDeleteMember" hidden>
+                    <i class="bi bi-trash3"></i> 删除成员
+                </button>
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-brand">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- CSV 导入 -->
+<div class="modal fade" id="importModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" id="importForm">
+            <div class="modal-header">
+                <h5 class="modal-title">从 CSV 导入成员</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted">
+                    表头需包含「姓名」，可选：姓氏、字辈、性别、排序、出生日期、
+                    逝世日期、是否离世、籍贯、职业、父亲、母亲、配偶、是否入赘、
+                    是否招夫养子、生平简介、突出事迹。父亲/母亲/配偶填姓名，
+                    多个配偶用逗号分隔。
+                </p>
+                <div class="mb-3">
+                    <label class="form-label">选择 CSV 文件</label>
+                    <input class="form-control" type="file" name="file" accept=".csv,text/csv">
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="replace" id="impReplace">
+                    <label class="form-check-label text-danger" for="impReplace">
+                        先清空当前族谱的成员与关系再导入
+                    </label>
+                </div>
+                <div class="alert alert-danger py-2 small mt-3 d-none" id="importError"></div>
+                <div class="alert alert-success py-2 small mt-3 d-none" id="importOk"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-brand">开始导入</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 族谱设置 -->
+<div class="modal fade" id="treeSettingsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="{{ url_for('tree_settings', tree_id=tree['id']) }}">
+            <div class="modal-header">
+                <h5 class="modal-title">族谱设置</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">族谱名称</label>
+                    <input class="form-control" name="name" value="{{ tree['name'] }}" required maxlength="60">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">家族姓氏</label>
+                    <input class="form-control" name="surname" value="{{ tree['surname'] or '' }}" maxlength="10">
+                </div>
+                <div class="mb-0">
+                    <label class="form-label">简介</label>
+                    <textarea class="form-control" name="description" rows="2">{{ tree['description'] or '' }}</textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-brand">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    window.TREE_ID = {{ tree['id'] }};
+    window.TREE_EDITABLE = {{ 'true' if editable else 'false' }};
+    window.TREE_DATA = {{ tree_data|tojson }};
+    window.TREE_MEMBERS = {{ members|tojson }};
+    window.TREE_RELATIONS = {{ relations|tojson }};
+    window.TREE_TAGS = {{ db_tags|tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/tree.js') }}"></script>
+{% endblock %}

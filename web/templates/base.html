@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="{{ site_desc if site_desc else '祖谱 · 家族族谱软件的网页体验版' }}">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23b91c1c'/><text x='50' y='72' font-size='62' text-anchor='middle' fill='white' font-family='serif'>谱</text></svg>">
+    <title>{% block title %}{{ site_title }}{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    <nav class="navbar navbar-dark navbar-app">
+        <div class="shell">
+            <a class="navbar-brand" href="{{ url_for('index') }}">
+                <span class="brand-seal">谱</span>
+                <span>{{ site_name }}</span>
+            </a>
+            <div class="nav-right">
+                <a class="lang-toggle d-none d-lg-inline-flex"
+                   href="{{ url_for('tree_view', tree_id=public_tree['id']) if public_tree else url_for('index') }}"
+                   title="浏览公共族谱">
+                    <i class="bi bi-book"></i>
+                    公共族谱
+                </a>
+                <a class="lang-toggle" href="{{ url_for('download_page') }}"
+                   title="下载桌面版程序">
+                    <i class="bi bi-download"></i>
+                    <span class="d-none d-sm-inline">桌面版下载</span>
+                </a>
+                {% if current_user %}
+                <a class="lang-toggle" href="{{ url_for('my_trees_page') }}">
+                    <i class="bi bi-collection"></i>
+                    我的族谱
+                </a>
+                <div class="nav-user dropdown">
+                    <button class="lang-toggle" type="button"
+                            data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-person-circle"></i>
+                        {{ current_user['username'] }}
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><a class="dropdown-item" href="{{ url_for('my_trees_page') }}">
+                            <i class="bi bi-collection"></i> 我的族谱</a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item" href="{{ url_for('logout') }}">
+                            <i class="bi bi-box-arrow-right"></i> 退出登录</a></li>
+                    </ul>
+                </div>
+                {% else %}
+                <a class="lang-toggle" href="{{ url_for('login_page') }}">
+                    <i class="bi bi-box-arrow-in-right"></i>
+                    登录
+                </a>
+                <a class="btn btn-sm btn-brand nav-cta"
+                   href="{{ url_for('register_page') }}">免费注册</a>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <main class="shell content-area">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+            <div class="alert alert-{{ category }} alert-dismissible fade show mt-3" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="关闭"></button>
+            </div>
+            {% endfor %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="text-center py-4 mt-5 footer-app">
+        <small>{{ site_name }} — {{ site_subtitle }}</small>
+        <div class="mt-1">
+            <small class="text-muted">
+                数据本地优先：桌面版族谱保存在你自己的电脑里 ·
+                <a href="{{ url_for('download_page') }}">下载桌面版</a>
+            </small>
+        </div>
+        <div class="wechat-contact" id="wechatContact" hidden>
+            <img class="wechat-qr-thumb" alt="微信二维码"
+                 src="{{ url_for('static', filename='images/wechat-qrcode.png') }}?v=2">
+            <div class="wechat-contact-text">
+                使用上有问题？<i class="bi bi-wechat"></i> 微信扫码加我沟通
+                <span class="d-block text-muted small mt-1">点击二维码可放大</span>
+            </div>
+        </div>
+    </footer>
+
+    <button type="button" class="wechat-fab" id="wechatFab" hidden aria-label="微信扫码联系">
+        <i class="bi bi-wechat"></i>
+        <span>微信<br>联系</span>
+    </button>
+
+    <div class="wechat-modal" id="wechatQrModal" hidden>
+        <div class="wechat-modal-mask" data-wechat-close></div>
+        <div class="wechat-modal-card">
+            <div class="wechat-modal-head">
+                <span><i class="bi bi-wechat"></i> 微信联系</span>
+                <button type="button" class="wechat-modal-x" data-wechat-close aria-label="关闭">&times;</button>
+            </div>
+            <div class="wechat-modal-body">
+                <img id="wechatQrLarge" class="wechat-qr-large" alt="微信二维码（放大）">
+                <p class="wechat-modal-tip">微信扫一扫，加上好友后即可反馈使用问题</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // 微信二维码：图片加载成功才显示入口；png 缺失时尝试同名 jpg
+        (function () {
+            var thumb = document.querySelector('.wechat-qr-thumb');
+            if (!thumb) return;
+            var contact = document.getElementById('wechatContact');
+            var fab = document.getElementById('wechatFab');
+            var modal = document.getElementById('wechatQrModal');
+            var show = function (ok) { contact.hidden = !ok; fab.hidden = !ok; };
+            thumb.addEventListener('load', function () { show(true); });
+            thumb.addEventListener('error', function () {
+                var url = new URL(thumb.src);
+                if (url.pathname.endsWith('.png')) {
+                    url.pathname = url.pathname.replace(/\.png$/, '.jpg');
+                    thumb.src = url.href;
+                } else { show(false); }
+            });
+            function openModal() {
+                document.getElementById('wechatQrLarge').src = thumb.src;
+                modal.hidden = false;
+                document.body.style.overflow = 'hidden';
+            }
+            function closeModal() {
+                modal.hidden = true;
+                document.body.style.overflow = '';
+            }
+            [thumb, fab].forEach(function (el) {
+                if (el) el.addEventListener('click', openModal);
+            });
+            modal.addEventListener('click', function (e) {
+                if (e.target.closest('[data-wechat-close]')) closeModal();
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' && !modal.hidden) closeModal();
+            });
+        })();
+    </script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

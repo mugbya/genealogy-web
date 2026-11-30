@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block title %}使用统计 · {{ site_name }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center justify-content-between mb-4 gap-2">
+    <h1 class="h3 mb-0"><i class="bi bi-graph-up"></i> 使用统计</h1>
+    <span class="text-muted small">
+        PV = 页面浏览量；UV = 按访客 cookie 去重的人数；地域由 IP 离线解析
+    </span>
+</div>
+
+<!-- 汇总卡片 -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3">
+        <div class="panel stat-card h-100 p-3">
+            <div class="text-muted small">今日访问人数（UV）</div>
+            <div class="display-6">{{ summary.uv_today or 0 }}</div>
+            <div class="text-muted small">浏览 {{ summary.pv_today or 0 }} 次</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="panel stat-card h-100 p-3">
+            <div class="text-muted small">累计访问人数（UV）</div>
+            <div class="display-6">{{ summary.uv_total or 0 }}</div>
+            <div class="text-muted small">浏览 {{ summary.pv_total or 0 }} 次</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="panel stat-card h-100 p-3">
+            <div class="text-muted small">今日注册</div>
+            <div class="display-6">{{ summary.reg_today or 0 }}</div>
+            <div class="text-muted small">累计 {{ summary.reg_total or 0 }} 个账号</div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="panel stat-card h-100 p-3">
+            <div class="text-muted small">累计建成族谱</div>
+            <div class="display-6">{{ summary.tree_total or 0 }}</div>
+            <div class="text-muted small">
+                今日 {{ summary.tree_today or 0 }} · 建谱用户 {{ summary.builders_total or 0 }}
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="panel stat-card h-100 p-3">
+            <div class="text-muted small">累计导入成员</div>
+            <div class="display-6">{{ summary.imported_total or 0 }}</div>
+            <div class="text-muted small">共导入 {{ summary.import_times or 0 }} 次</div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- 逐日数据 -->
+    <div class="col-lg-6">
+        <div class="panel h-100">
+            <div class="panel-head"><i class="bi bi-calendar3"></i> 近 30 天逐日数据</div>
+            <div class="p-0" style="max-height: 30rem; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light" style="position: sticky; top: 0;">
+                        <tr>
+                            <th>日期</th>
+                            <th class="text-end">浏览量</th>
+                            <th class="text-end">访客</th>
+                            <th class="text-end">注册</th>
+                            <th class="text-end">建谱</th>
+                            <th class="text-end">导入成员</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for d in daily %}
+                        <tr>
+                            <td>{{ d.day }}</td>
+                            <td class="text-end">{{ d.pv }}</td>
+                            <td class="text-end">{{ d.uv }}</td>
+                            <td class="text-end">{{ d.registers }}</td>
+                            <td class="text-end">{{ d.trees }}</td>
+                            <td class="text-end">{{ d.imported }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center text-muted py-4">暂无数据</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 域名来源 + 地域分布 -->
+    <div class="col-lg-6 d-flex flex-column gap-4">
+        <div class="panel">
+            <div class="panel-head"><i class="bi bi-globe"></i> 域名来源</div>
+            <div class="p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>域名</th>
+                            <th class="text-end">访客</th>
+                            <th class="text-end">浏览</th>
+                            <th class="text-end">注册</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for d in domains %}
+                        <tr>
+                            <td>{{ d.domain or '—' }}</td>
+                            <td class="text-end">{{ d.uv }}</td>
+                            <td class="text-end">{{ d.pv }}</td>
+                            <td class="text-end">{{ d.registers }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="4" class="text-center text-muted py-4">暂无数据</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel flex-fill">
+            <div class="panel-head"><i class="bi bi-geo-alt"></i> 地域分布（国家 / 省 / 市）</div>
+            <div class="p-0" style="max-height: 30rem; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light" style="position: sticky; top: 0;">
+                        <tr>
+                            <th>国家</th>
+                            <th>省份</th>
+                            <th>城市</th>
+                            <th class="text-end">访客</th>
+                            <th class="text-end">浏览</th>
+                            <th class="text-end">注册</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in regions %}
+                        <tr>
+                            <td>{{ r.country or '—' }}</td>
+                            <td>{{ r.province }}</td>
+                            <td>{{ r.city or '—' }}</td>
+                            <td class="text-end">{{ r.uv }}</td>
+                            <td class="text-end">{{ r.pv }}</td>
+                            <td class="text-end">{{ r.registers }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center text-muted py-4">暂无数据</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 最近访问 -->
+    <div class="col-lg-6">
+        <div class="panel h-100">
+            <div class="panel-head"><i class="bi bi-people"></i> 最近访问</div>
+            <div class="p-0" style="max-height: 26rem; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light" style="position: sticky; top: 0;">
+                        <tr><th>时间</th><th>地域</th><th>IP</th><th>页面</th><th>域名</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for v in recent_visits %}
+                        <tr>
+                            <td class="text-nowrap">{{ v.time }}</td>
+                            <td class="text-nowrap">{{ v.region }}</td>
+                            <td class="text-nowrap text-muted">{{ v.ip }}</td>
+                            <td>{{ v.path }}</td>
+                            <td class="text-muted">{{ v.domain or '—' }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="text-center text-muted py-4">暂无数据</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 最近业务动作 -->
+    <div class="col-lg-6">
+        <div class="panel h-100">
+            <div class="panel-head"><i class="bi bi-activity"></i> 最近业务动作</div>
+            <div class="p-0" style="max-height: 26rem; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light" style="position: sticky; top: 0;">
+                        <tr>
+                            <th>时间</th>
+                            <th>地域</th>
+                            <th>动作</th>
+                            <th>账号</th>
+                            <th>对象</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for e in recent_events %}
+                        <tr>
+                            <td class="text-nowrap">{{ e.time }}</td>
+                            <td class="text-nowrap">{{ e.region }}</td>
+                            <td class="text-nowrap">
+                                {{ event_labels.get(e.kind, e.kind) }}
+                                {% if e.amount %}<span class="badge text-bg-light">{{ e.amount }}</span>{% endif %}
+                            </td>
+                            <td class="text-muted">{{ e.username or '—' }}</td>
+                            <td class="text-muted text-truncate" style="max-width: 12rem;"
+                                title="{{ e.tree_name }}">{{ e.tree_name or '—' }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="text-center text-muted py-4">暂无数据</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

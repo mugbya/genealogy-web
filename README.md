@@ -1,0 +1,163 @@
+# 祖谱 · 家族族谱（Web 推广站）
+
+族谱软件的网页版：内置一份**所有人可看、谁都不能改**的公共族谱，注册用户可以建自己的
+家族族谱，并配有一个桌面版的下载页。有桌面版（Tauri，数据存在本机）和网页版两端，
+CSV 模板互通，族谱可以自由搬家。
+
+## 功能
+
+| 模块 | 说明 |
+| --- | --- |
+| 公共族谱 | 内置《红楼梦》贾氏家族 30 人 / 5 代，只读浏览，含配偶与关系标签 |
+| 个人族谱 | 注册后创建自己的族谱：成员增删改、父母/配偶关系、关系标签、代数自动计算 |
+| 族谱树 | 手绘 SVG 树：缩放（光标为锚点）、拖拽平移、点击看详情、一键导出 PNG |
+| 数据互通 | CSV 导入/导出与桌面版完全同格式；另有 JSON 导出便于备份 |
+| 下载页 | 自动聚合本地目录 / 腾讯云 COS / GitHub Releases 三个渠道的安装包 |
+| 使用统计 | PV/UV、地域（离线 ip2region）、域名来源、注册/建谱/导入等业务事件 |
+
+## 技术栈
+
+Flask 3 + Jinja2 + Bootstrap 5（CDN）+ SQLite（WAL）。无前端构建步骤，
+静态资源用 `?v=<mtime>` 做缓存击穿。
+
+## 本地运行
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+cp .env.example .env        # 按需修改；至少改 SECRET_KEY
+python3 src/app.py          # 默认 http://127.0.0.1:8099
+```
+
+首次启动会自动建库并导入公共族谱种子（`seeds/hongloujia_template.csv`）。
+数据库与运行数据都在 `data/`，删掉 `data/genealogy.db` 即可重置。
+
+> 端口说明：默认 **8099**。5060/5061 属于 SIP 端口，Chromium/Firefox 会直接报
+> `ERR_UNSAFE_PORT` 打不开页面，所以刻意避开。
+
+## 数据与目录
+
+```
+data/genealogy.db    业务库：用户 / 族谱 / 成员 / 关系 / 标签
+data/stats.db        统计库：访问记录与业务事件
+data/ip2region.xdb   离线 IP 地域库（11MB，启动时读入内存）
+data/admin_key.txt   统计后台密钥（未设 ADMIN_STATS_KEY 时自动生成）
+data/downloads/      桌面版安装包，放进去 /download 页自动列出
+seeds/               公共族谱种子 CSV
+web/templates/       Jinja2 模板
+web/static/          CSS / JS / 截图 / 二维码
+deploy/              gunicorn、systemd、nginx 配置
+```
+
+## 使用统计后台
+
+访问 `/admin/stats?key=<密钥>`：
+
+- 密钥优先取环境变量 `ADMIN_STATS_KEY`，未设则读取 `data/admin_key.txt`（首次启动自动生成）。
+- 密钥不对或没带参数一律返回 **404**，不暴露这个页面的存在。
+- 访问成功后会在浏览器写一年期的 `admin_key` cookie，之后直接开 `/admin/stats` 即可。
+
+统计口径：
+
+- **PV/UV**：PV 为页面浏览数；UV 按访客 cookie（`vid`，一年有效）去重。
+- **地域**：`ip2region` 离线解析，内网/本机 IP 统一记为「内网/本地」。
+- **域名来源**：按请求的 Host 聚合，多域名部署时能看出各站流量。
+- **业务事件**：注册、建谱、导入成员、增删成员、新增关系，含操作账号与对象族谱；
+  其中「建谱用户」按**账号**去重（不是按访客 cookie），与「累计建成族谱」口径一致。
+
+反向代理部署时务必透传 `X-Real-IP` / `X-Forwarded-For`，否则所有访客都会显示成
+`127.0.0.1`（见 `deploy/nginx.conf`）。
+
+## 下载页的三个渠道
+
+按需组合，都为可选：
+
+1. **本地目录**：把安装包放进 `data/downloads/`，`/download` 立刻列出。
+2. **腾讯云 COS**：设 `COS_DOWNLOAD_BASE`（桶需允许匿名列举），下载直连 CDN。
+3. **GitHub Releases**：设 `GITHUB_REPO_URL`，页面顶部给出 Releases 入口。
+
+列表规则：按扩展名识别平台（`.msi/.exe`→Windows、`.dmg/.pkg`→macOS、
+`.AppImage/.deb/.rpm/.tar.gz`→Linux），每个「平台 + 架构 + 安装方式」只留最新一版，
+所以 macOS 的 dmg、Linux 的 AppImage 与 deb 会各自保留，不会互相顶掉。
+Tauri 自动更新用的 `.nsis.zip` / `.msi.zip` / `.app.tar.gz` 不会列出。
+
+## 族谱数据模型
+
+```
+trees            族谱（owner_user_id 为 NULL 且 is_public=1 即公共只读谱）
+members          成员（含字辈 generation_word、代数 generation）
+member_relations 关系（from=子女 → to=父亲/母亲；配偶只存一条）
+relation_tags    关系标签（续弦、收养、嫡出庶出、烈士老兵…，每个带颜色）
+```
+
+两个容易混淆的概念：
+
+- **代数 `generation`**：由关系**自动算**。根成员为 1，子女 = 父母代数 + 1；
+  入赘/招夫养子只从配偶继承，不从父母递增。任何成员变动后都会重算。
+- **字辈 `generation_word`**：家族排辈用的字（德、守、明…），是**手填元数据**，
+  不参与代数计算，也不会被自动改写。
+
+## CSV 互通
+
+表头与桌面版一致：
+
+```
+姓名,姓氏,字辈,性别,排序,出生日期,逝世日期,是否离世,籍贯,职业,
+父亲,母亲,配偶,是否入赘,是否招夫养子,生平简介,突出事迹
+```
+
+- 性别认 `男/女`（桌面版格式）以及 `male/female/m/f`。
+- 父亲/母亲/配偶按**姓名**匹配，支持 `,` `，` `、` `;` `；` 分隔多个。
+- 导入是「先建全部成员，再统一连关系」，所以表格里父子顺序颠倒也能正确导入。
+- 可选「覆盖导入」：先清空该谱的关系与成员，再导入全新数据。
+
+## 生产部署
+
+```bash
+# 1. 代码与依赖
+sudo mkdir -p /opt/genealogy-web && sudo chown $USER /opt/genealogy-web
+# 把仓库内容放到 /opt/genealogy-web，然后：
+cd /opt/genealogy-web
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# 2. 配置
+cp .env.example .env
+#   至少设置：SECRET_KEY、FLASK_DEBUG=0、ADMIN_STATS_KEY
+#   按需设置：COS_DOWNLOAD_BASE、GITHUB_REPO_URL
+
+# 3. 先手工跑一次，确认能建库、能打开页面
+.venv/bin/gunicorn -c deploy/gunicorn.conf.py src.wsgi:app
+
+# 4. systemd
+sudo cp deploy/zupu.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now zupu
+sudo systemctl status zupu
+journalctl -u zupu -f
+
+# 5. nginx + HTTPS
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/zupu
+sudo ln -s /etc/nginx/sites-available/zupu /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d example.com
+```
+
+注意事项：
+
+- `data/` 与 `var/` 必须对运行用户（示例里是 `www-data`）可写，
+  systemd 单元已用 `ReadWritePaths` 显式放开这两个目录。
+- 迁移机器时，把 `data/` 整个目录带走即可（数据库 + 统计 + 密钥 + 安装包）。
+- SQLite 单机足够；如果以后要多机，再考虑把业务库换成 PostgreSQL。
+
+## 备份
+
+```bash
+# 业务库与统计库都用 WAL，直接拷 .db 可能丢最后几笔，用 sqlite3 的在线备份：
+sqlite3 data/genealogy.db ".backup '/backup/genealogy-$(date +%F).db'"
+sqlite3 data/stats.db    ".backup '/backup/stats-$(date +%F).db'"
+```
+
+## 许可证
+
+私有项目，未授权请勿分发。

@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}下载桌面版 · {{ site_name }}{% endblock %}
+
+{% block content %}
+<div class="page-main download-page">
+    <div class="hero text-center mb-4">
+        <h1 class="hero-title" style="font-size:clamp(1.6rem,3vw,2.4rem)">
+            <span class="seal" style="font-size:.62em">谱</span>下载桌面版
+        </h1>
+        <p class="hero-sub">
+            桌面版数据存在你自己的电脑里，可局域网多设备访问，无需联网
+        </p>
+        {% if github %}
+        <p class="mt-2">
+            <a class="btn btn-outline-secondary btn-sm" href="{{ github.url }}"
+               target="_blank" rel="noopener">
+                <i class="bi bi-github"></i>
+                也可从 GitHub Releases 下载{% if github.tag %}（最新 {{ github.tag }}）{% endif %}
+            </a>
+        </p>
+        {% endif %}
+    </div>
+
+    {% if groups %}
+        {% for g in groups %}
+        <div class="panel dl-group">
+            <div class="panel-head dl-group-head">
+                <span><i class="bi {{ g.icon }}"></i> {{ g.name }}</span>
+                <span class="text-muted small">{{ g['files']|length }} 个安装包</span>
+            </div>
+            <div>
+                {% for f in g['files'] %}
+                <a class="dl-item" href="{{ f['url'] }}">
+                    <span class="dl-icon"><i class="bi bi-file-earmark-arrow-down"></i></span>
+                    <span class="dl-meta">
+                        <span class="dl-name">{{ f['name'] }}
+                            {% if f['arch_label'] %}<span class="dl-arch">{{ f['arch_label'] }}</span>{% endif %}
+                        </span>
+                        <small class="text-muted">大小：{{ f['size'] }} · 更新于 {{ f['date'] }}</small>
+                    </span>
+                    <span class="btn btn-brand btn-sm"><i class="bi bi-download"></i> 下载</span>
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div class="panel">
+            <div class="card-body text-center py-5">
+                <i class="bi bi-inbox dl-empty-icon"></i>
+                <p class="mb-1 mt-2">暂无可供下载的安装包</p>
+                <small class="text-muted">
+                    安装包发布后会在这里提供下载，请稍后再来；
+                    也可以先 <a href="{{ url_for('index') }}">在线体验族谱功能</a>
+                </small>
+            </div>
+        </div>
+    {% endif %}
+
+    <!-- 安装说明 -->
+    <div class="row g-3 mt-4">
+        <div class="col-md-4">
+            <div class="panel p-3 h-100">
+                <div class="fw-semibold mb-1"><i class="bi bi-windows text-primary"></i> Windows</div>
+                <p class="small text-muted mb-0">
+                    下载 .msi 安装包后双击安装。首次运行若提示“Windows 已保护你的电脑”，
+                    点「更多信息」→「仍要运行」。
+                </p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="panel p-3 h-100">
+                <div class="fw-semibold mb-1"><i class="bi bi-apple"></i> macOS</div>
+                <p class="small text-muted mb-0">
+                    M 系列芯片选 arm64 包，Intel 机器选 x64 / universal 包。
+                    首次打开如被拦截，到「系统设置 → 隐私与安全性」点「仍要打开」。
+                </p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="panel p-3 h-100">
+                <div class="fw-semibold mb-1"><i class="bi bi-ubuntu"></i> Linux</div>
+                <p class="small text-muted mb-0">
+                    .AppImage 下载后 <code>chmod +x</code> 直接运行；
+                    .deb 用 <code>sudo dpkg -i</code> 安装。
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 桌面版 vs 网页版 -->
+    <div class="panel mt-4">
+        <div class="panel-head"><i class="bi bi-columns-gap"></i> 桌面版和网页版怎么选</div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width:12rem">能力</th>
+                        <th>桌面版</th>
+                        <th>网页版</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>数据存放</td>
+                        <td><span class="badge text-bg-success">存在自己电脑</span>，不上云</td>
+                        <td>存在本站服务器</td>
+                    </tr>
+                    <tr>
+                        <td>使用场景</td>
+                        <td>长期维护真实家族谱；局域网内手机/平板浏览器也能访问</td>
+                        <td>快速体验、临时演示、跨设备随时查看</td>
+                    </tr>
+                    <tr>
+                        <td>账号体系</td>
+                        <td>自己设管理员，数据不外泄</td>
+                        <td>注册即可用，公共谱只读</td>
+                    </tr>
+                    <tr>
+                        <td>数据交换</td>
+                        <td colspan="2">
+                            两端都能导出 / 导入同一套 CSV 模板，族谱可自由搬家
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="text-center mt-4">
+        <a class="btn btn-outline-brand" href="{{ url_for('download_import_template') }}">
+            <i class="bi bi-filetype-csv"></i> 下载导入模板（可先在网页版试用）
+        </a>
+    </div>
+</div>
+{% endblock %}

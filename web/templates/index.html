@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}{{ site_title }} · 在线族谱与桌面版{% endblock %}
+
+{% block content %}
+<div class="page-main">
+    <div class="hero text-center">
+        <h1 class="hero-title">
+            <span class="seal">谱</span>{{ site_subtitle }}
+        </h1>
+        <p class="hero-sub">
+            用一棵树记住一族人：成员档案、夫妻父母子女关系、关系标签、
+            族谱树绘制与导出图片。网页版即开即用，桌面版数据存在自己电脑里。
+        </p>
+        <div class="hero-actions">
+            {% if public_tree %}
+            <a class="btn btn-brand btn-lg" href="{{ url_for('tree_view', tree_id=public_tree['id']) }}">
+                <i class="bi bi-book"></i> 看公共族谱
+            </a>
+            {% endif %}
+            {% if current_user %}
+            <a class="btn btn-outline-brand btn-lg" href="{{ url_for('my_trees_page') }}">
+                <i class="bi bi-collection"></i> 我的族谱
+            </a>
+            {% else %}
+            <a class="btn btn-outline-brand btn-lg" href="{{ url_for('register_page') }}">
+                <i class="bi bi-person-plus"></i> 免费注册体验
+            </a>
+            {% endif %}
+            <a class="btn btn-outline-secondary btn-lg" href="{{ url_for('download_page') }}">
+                <i class="bi bi-download"></i> 下载桌面版
+            </a>
+        </div>
+        {% if public_stats and public_stats.total %}
+        <div class="d-flex flex-wrap gap-2 justify-content-center mt-4">
+            <span class="stat-pill"><strong>{{ public_stats.total }}</strong> 位成员</span>
+            <span class="stat-pill"><strong>{{ public_stats.generations }}</strong> 代</span>
+            <span class="stat-pill">公共谱只读 · 所有人可看</span>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- 三块能力 -->
+    <div class="row g-3 mt-2">
+        <div class="col-md-4">
+            <div class="panel feature-card">
+                <span class="feature-icon"><i class="bi bi-diagram-3"></i></span>
+                <h3>族谱树一屏看全</h3>
+                <p>按父母子女关系自动分代，夫妻成对展示，可缩放拖拽、点节点看详情，一键导出 PNG 留档。</p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="panel feature-card">
+                <span class="feature-icon"><i class="bi bi-tags"></i></span>
+                <h3>关系标签可自定义</h3>
+                <p>续弦、二夫人、收养、嫡出庶出、长子幺女、烈士老兵……每个标签自带颜色，谱面一眼看清。</p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="panel feature-card">
+                <span class="feature-icon"><i class="bi bi-shield-lock"></i></span>
+                <h3>数据在你自己手里</h3>
+                <p>桌面版把族谱存在本机 SQLite 里，可用浏览器在局域网访问；网页版随时可导出 CSV / JSON 搬走。</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 公共族谱预览 -->
+    {% if public_tree %}
+    <div class="mt-5">
+        <h2 class="section-title"><i class="bi bi-book"></i> 公共族谱（只读）</h2>
+        <div class="row g-3">
+            <div class="col-lg-7">
+                <a class="tree-card" href="{{ url_for('tree_view', tree_id=public_tree['id']) }}">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                            <div class="tree-card-name">{{ public_tree['name'] }}</div>
+                            <div class="tree-card-meta">{{ public_tree['description'] or '公共示范族谱' }}</div>
+                        </div>
+                        <span class="badge text-bg-light">只读</span>
+                    </div>
+                    {% if public_stats %}
+                    <div class="tree-summary">
+                        <span class="stat-pill"><strong>{{ public_stats.total }}</strong> 人</span>
+                        <span class="stat-pill"><strong>{{ public_stats.generations }}</strong> 代</span>
+                        <span class="stat-pill">男 {{ public_stats.male }} · 女 {{ public_stats.female }}</span>
+                    </div>
+                    {% endif %}
+                </a>
+            </div>
+            <div class="col-lg-5">
+                <div class="panel h-100 p-3">
+                    <div class="text-muted small mb-2">这是给大家看的示范谱，任何人都能浏览，但只有管理员能改数据。</div>
+                    <img src="{{ url_for('static', filename='images/tree-view.png') }}"
+                         alt="族谱树示例" class="img-fluid rounded-3 border" loading="lazy">
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 我的族谱 -->
+    {% if current_user %}
+    <div class="mt-5">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h2 class="section-title mb-0"><i class="bi bi-collection"></i> 我的族谱</h2>
+            <button class="btn btn-brand btn-sm" data-bs-toggle="modal" data-bs-target="#newTreeModal">
+                <i class="bi bi-plus-lg"></i> 新建族谱
+            </button>
+        </div>
+        {% if my_trees %}
+        <div class="row g-3">
+            {% for t in my_trees %}
+            <div class="col-md-6 col-xl-4">
+                <a class="tree-card" href="{{ url_for('tree_view', tree_id=t['id']) }}">
+                    <div class="tree-card-name">{{ t['name'] }}</div>
+                    <div class="tree-card-meta">
+                        {{ t['surname'] or '未填姓氏' }} · {{ t['member_count'] }} 位成员
+                    </div>
+                    <div class="tree-card-meta mt-1">更新于 {{ t['updated_at'] }}</div>
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="panel p-4 text-center">
+            <i class="bi bi-journal-plus" style="font-size:2.2rem;color:#d6d3d1"></i>
+            <p class="mb-1 mt-2">还没有自己的族谱</p>
+            <small class="text-muted">新建一个，从最年长的长辈开始录起</small>
+            <div class="mt-3">
+                <button class="btn btn-brand btn-sm" data-bs-toggle="modal" data-bs-target="#newTreeModal">
+                    <i class="bi bi-plus-lg"></i> 新建族谱
+                </button>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- 产品截图 -->
+    <div class="mt-5">
+        <h2 class="section-title"><i class="bi bi-images"></i> 桌面版长这样</h2>
+        <div class="row g-3">
+            <div class="col-md-4">
+                <figure class="mb-0">
+                    <img src="{{ url_for('static', filename='images/member-list.png') }}"
+                         class="img-fluid rounded-3 border" alt="成员列表" loading="lazy">
+                    <figcaption class="text-muted small mt-2">成员档案与筛选</figcaption>
+                </figure>
+            </div>
+            <div class="col-md-4">
+                <figure class="mb-0">
+                    <img src="{{ url_for('static', filename='images/tree-1.png') }}"
+                         class="img-fluid rounded-3 border" alt="族谱树" loading="lazy">
+                    <figcaption class="text-muted small mt-2">族谱树绘制</figcaption>
+                </figure>
+            </div>
+            <div class="col-md-4">
+                <figure class="mb-0">
+                    <img src="{{ url_for('static', filename='images/family-info.png') }}"
+                         class="img-fluid rounded-3 border" alt="家族信息" loading="lazy">
+                    <figcaption class="text-muted small mt-2">家族信息与配置</figcaption>
+                </figure>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if current_user %}
+<div class="modal fade" id="newTreeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="{{ url_for('create_tree_action') }}">
+            <div class="modal-header">
+                <h5 class="modal-title">新建族谱</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">族谱名称 <span class="text-danger">*</span></label>
+                    <input class="form-control" name="name" required maxlength="60"
+                           placeholder="如：颍川陈氏族谱">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">家族姓氏</label>
+                    <input class="form-control" name="surname" maxlength="10" placeholder="如：陈">
+                    <div class="form-hint">用于判断族谱主家（同姓一方作为主干展开）。</div>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label">简介</label>
+                    <textarea class="form-control" name="description" rows="2"
+                              placeholder="郡望、堂号、始迁祖等"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-brand">创建</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

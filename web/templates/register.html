@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}注册 · {{ site_name }}{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+    <div class="panel auth-card">
+        <h1>免费注册</h1>
+        <p class="auth-sub">注册后即可创建自己家族的族谱，随时导出带走</p>
+        {% if error %}
+        <div class="alert alert-danger py-2 small">{{ error }}</div>
+        {% endif %}
+        <form method="post">
+            <input type="hidden" name="next" value="{{ form['next'] }}">
+            <div class="mb-3">
+                <label class="form-label" for="username">用户名</label>
+                <input class="form-control" id="username" name="username"
+                       value="{{ form['username'] }}" required autofocus
+                       minlength="3" maxlength="32" autocomplete="username">
+                <div class="form-hint">3-32 位字母、数字、下划线、点或短横线</div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="password">密码</label>
+                <input class="form-control" id="password" name="password"
+                       type="password" required minlength="6"
+                       autocomplete="new-password">
+                <div class="form-hint">至少 6 位</div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="password2">确认密码</label>
+                <input class="form-control" id="password2" name="password2"
+                       type="password" required minlength="6"
+                       autocomplete="new-password">
+            </div>
+            <button class="btn btn-brand w-100 py-2">注册并开始</button>
+        </form>
+        <div class="auth-switch">
+            已有账号？<a href="{{ url_for('login_page', next=form['next']) }}">直接登录</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

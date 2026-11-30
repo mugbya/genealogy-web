@@ -1,0 +1,894 @@
+"""祖谱 Web —— Flask 应用入口。
+
+职责划分：
+- 认证：注册/登录/登出（cookie session，服务端只存 user_id）
+- 公共族谱：只读浏览（所有人可看，包括未登录访客）
+- 个人族谱：登录用户创建、编辑自己家族的族谱（核心版 CRUD）
+- 下载页：本地目录 + 腾讯云 COS + GitHub Releases 三渠道
+- 统计：旁路 PV/UV 与业务事件，/admin/stats 密钥鉴权
+"""
+import io
+import json
+import os
+import sys
+
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_SRC_DIR)
+for _p in (_SRC_DIR, _ROOT_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from flask import (Flask, abort, g, jsonify, make_response, redirect,
+                   render_template, request, send_file, session, url_for)
+from werkzeug.exceptions import HTTPException
+
+import config
+import db
+import stats as stats_mod
+
+# 下载页按扩展名判断平台（长扩展名在前）
+_DOWNLOAD_PLATFORM_BY_EXT = (
+    ('.tar.gz', 'linux'),
+    ('.appimage', 'linux'),
+    ('.dmg', 'macos'),
+    ('.pkg', 'macos'),
+    ('.msi', 'windows'),
+    ('.exe', 'windows'),
+    ('.deb', 'linux'),
+    ('.rpm', 'linux'),
+)
+_DOWNLOAD_GROUP_ORDER = ('windows', 'macos', 'linux')
+_DOWNLOAD_GROUP_META = {
+    'windows': ('Windows', 'bi-windows'),
+    'macos': ('macOS', 'bi-apple'),
+    'linux': ('Linux', 'bi-ubuntu'),
+}
+_DOWNLOAD_EXCLUDE_EXTS = (
+    '.json', '.txt', '.md', '.sig', '.sha256', '.blockmap',
+    # Tauri 自动更新用的差量包/清单，不是给人装的安装包
+    '.nsis.zip', '.msi.zip', '.app.tar.gz', '.appimage.tar.gz',
+)
+# 同一「平台+架构」下，不同安装方式要各自保留（AppImage 与 deb 不能互相顶掉），
+# 所以去重槽位是「平台+架构+安装方式」
+_DOWNLOAD_FORMAT_FAMILY = {
+    '.msi': 'installer',
+    '.exe': 'installer',
+    '.dmg': 'dmg',
+    '.pkg': 'pkg',
+    '.appimage': 'appimage',
+    '.deb': 'deb',
+    '.rpm': 'rpm',
+    '.tar.gz': 'tarball',
+}
+
+
+app = Flask(__name__,
+            template_folder=os.path.join(config.BASE_DIR, 'web', 'templates'),
+            static_folder=os.path.join(config.BASE_DIR, 'web', 'static'))
+app.config['SECRET_KEY'] = config.SECRET_KEY
+app.config['SESSION_COOKIE_NAME'] = config.SESSION_COOKIE_NAME
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
+app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000
+app.permanent_session_lifetime = config.SESSION_LIFETIME
+
+
+# ---------------------------------------------------------------------------
+# 首次启动初始化
+# ---------------------------------------------------------------------------
+db.init_db()
+db.ensure_public_tree()
+# 启动即生成统计管理页密钥文件，部署完不用先访问一次才拿得到密钥
+stats_mod.get_admin_key()
+
+
+# ---------------------------------------------------------------------------
+# 静态资源版本号 & 页面缓存
+# ---------------------------------------------------------------------------
+@app.url_defaults
+def _add_static_version(endpoint, values):
+    if endpoint != 'static':
+        return
+    filename = values.get('filename')
+    if not filename:
+        return
+    try:
+        values['v'] = int(os.stat(
+            os.path.join(app.static_folder, filename)).st_mtime)
+    except OSError:
+        pass
+
+
+@app.after_request
+def _no_cache_html(response):
+    """HTML 不缓存；静态资源已带版本号，可长缓存。"""
+    if response.content_type and response.content_type.startswith('text/html'):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+# ---------------------------------------------------------------------------
+# 请求上下文：当前用户 + 访问统计
+# ---------------------------------------------------------------------------
+@app.before_request
+def _load_current_user():
+    g.user = None
+    user_id = session.get('uid')
+    if user_id:
+        user = db.get_user(user_id)
+        if user:
+            g.user = user
+        else:
+            session.clear()
+    g.public_tree = db.get_public_tree()
+
+
+@app.before_request
+def _track_visit():
+    """页面访问统计：只统计 GET 的 HTML 页面，静态资源与接口不算。"""
+    if request.method != 'GET':
+        return
+    if request.path.startswith('/static') or request.path.startswith('/api'):
+        return
+    if request.path.startswith('/admin/stats'):
+        return
+    try:
+        vid = stats_mod.ensure_visitor_id(request)
+        g.visitor_id = vid
+        g.new_visitor = request.cookies.get(
+            stats_mod.visitor_cookie_name()) != vid
+        stats_mod.record_visit(vid, stats_mod.client_ip(request),
+                               request.path,
+                               stats_mod.request_domain(request))
+    except Exception:
+        g.visitor_id = None
+        g.new_visitor = False
+
+
+@app.after_request
+def _set_visitor_cookie(response):
+    try:
+        if getattr(g, 'new_visitor', False) and getattr(g, 'visitor_id', None):
+            response.set_cookie(stats_mod.visitor_cookie_name(), g.visitor_id,
+                                max_age=365 * 86400, httponly=True,
+                                samesite='Lax')
+    except Exception:
+        pass
+    return response
+
+
+@app.context_processor
+def _inject_globals():
+    return {
+        'site_name': config.SITE_NAME,
+        'site_title': config.SITE_TITLE,
+        'site_subtitle': config.SITE_SUBTITLE,
+        'current_user': g.get('user'),
+        'public_tree': g.get('public_tree'),
+        'relation_types': db.RELATION_TYPES,
+        'tag_types': db.RELATION_TAG_TYPES,
+        'max_trees': config.MAX_TREES_PER_USER,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 错误页
+# ---------------------------------------------------------------------------
+@app.errorhandler(HTTPException)
+def _http_error(err):
+    if request.path.startswith('/api/'):
+        return jsonify({'ok': False, 'error': err.description}), err.code
+    return render_template('error.html', code=err.code,
+                           message=err.description), err.code
+
+
+@app.errorhandler(Exception)
+def _unhandled(err):
+    app.logger.exception('unhandled error on %s', request.path)
+    if request.path.startswith('/api/'):
+        return jsonify({'ok': False, 'error': '服务器内部错误'}), 500
+    return render_template('error.html', code=500,
+                           message='服务器内部错误，请稍后重试'), 500
+
+
+# ---------------------------------------------------------------------------
+# 认证辅助
+# ---------------------------------------------------------------------------
+def login_user(user):
+    session.permanent = True
+    session['uid'] = user['id']
+
+
+def require_login():
+    """未登录跳登录页，并带上回跳地址。"""
+    if not g.user:
+        return redirect(url_for('login_page', next=request.full_path))
+    return None
+
+
+def _safe_next(target):
+    """只允许站内相对地址，防开放重定向。"""
+    if not target:
+        return url_for('index')
+    parsed = urllib.parse.urlparse(target)
+    if parsed.scheme or parsed.netloc:
+        return url_for('index')
+    if not target.startswith('/'):
+        return url_for('index')
+    return target
+
+
+def _tree_or_404(tree_id):
+    tree = db.get_tree(tree_id)
+    if not tree:
+        abort(404)
+    return tree
+
+
+def _require_view(tree):
+    if not db.can_view(tree, g.user):
+        abort(404)
+
+
+def _require_edit(tree):
+    if not db.can_edit(tree, g.user):
+        if tree['is_public']:
+            abort(403, '公共族谱为只读，不能编辑')
+        abort(403, '无权编辑该族谱')
+
+
+# ---------------------------------------------------------------------------
+# 落地页 / 认证
+# ---------------------------------------------------------------------------
+@app.route('/')
+def index():
+    my_trees = db.list_trees_for_user(g.user['id']) if g.user else []
+    public_tree = g.public_tree
+    public_stats = (db.tree_statistics(public_tree['id'])
+                    if public_tree else None)
+    return render_template('index.html', my_trees=my_trees,
+                           public_stats=public_stats)
+
+
+@app.route('/register', methods=['GET', 'POST'])
+def register_page():
+    if g.user:
+        return redirect(url_for('index'))
+    error = None
+    form = {'username': '', 'next': request.args.get('next', '')}
+    if request.method == 'POST':
+        form['username'] = (request.form.get('username') or '').strip()
+        form['next'] = request.form.get('next') or ''
+        password = request.form.get('password') or ''
+        confirm = request.form.get('password2') or ''
+        if password != confirm:
+            error = '两次输入的密码不一致'
+        else:
+            try:
+                user_id = db.create_user(form['username'], password)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                login_user(db.get_user(user_id))
+                stats_mod.track(request, 'register',
+                                username=form['username'])
+                return redirect(_safe_next(form['next']))
+    return render_template('register.html', error=error, form=form)
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login_page():
+    if g.user:
+        return redirect(url_for('index'))
+    error = None
+    form = {'username': '', 'next': request.args.get('next', '')}
+    if request.method == 'POST':
+        form['username'] = (request.form.get('username') or '').strip()
+        form['next'] = request.form.get('next') or ''
+        user = db.authenticate(form['username'],
+                               request.form.get('password') or '')
+        if user:
+            login_user(user)
+            return redirect(_safe_next(form['next']))
+        error = '用户名或密码错误'
+    return render_template('login.html', error=error, form=form)
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    return redirect(url_for('index'))
+
+
+# ---------------------------------------------------------------------------
+# 公共族谱（只读）
+# ---------------------------------------------------------------------------
+@app.route('/public')
+def public_tree_page():
+    tree = g.public_tree
+    if not tree:
+        abort(404, '公共族谱尚未初始化')
+    return redirect(url_for('tree_view', tree_id=tree['id']))
+
+
+@app.route('/tree/<int:tree_id>')
+def tree_view(tree_id):
+    """族谱浏览页：公共谱所有人可看；个人谱只有本人可看。"""
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    editable = db.can_edit(tree, g.user)
+    return render_template(
+        'tree.html',
+        tree=tree,
+        editable=editable,
+        stats=db.tree_statistics(tree_id),
+        members=db.list_members(tree_id),
+        relations=db.list_relations(tree_id),
+        db_tags=db.list_tags(tree_id),
+        tree_data=db.build_tree(tree_id)[0],
+    )
+
+
+@app.route('/api/tree/<int:tree_id>/data')
+def api_tree_data(tree_id):
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    roots, orphans = db.build_tree(tree_id)
+    return jsonify({
+        'ok': True,
+        'tree': tree,
+        'roots': roots,
+        'orphans': orphans,
+        'stats': db.tree_statistics(tree_id),
+    })
+
+
+# ---------------------------------------------------------------------------
+# 个人族谱管理
+# ---------------------------------------------------------------------------
+@app.route('/trees')
+def my_trees_page():
+    resp = require_login()
+    if resp:
+        return resp
+    return render_template('my_trees.html',
+                           trees=db.list_trees_for_user(g.user['id']))
+
+
+@app.route('/trees/new', methods=['POST'])
+def create_tree_action():
+    resp = require_login()
+    if resp:
+        return resp
+    name = request.form.get('name') or ''
+    surname = request.form.get('surname') or ''
+    description = request.form.get('description') or ''
+    try:
+        tree_id = db.create_tree(g.user['id'], name, surname, description)
+    except ValueError as exc:
+        return redirect(url_for('my_trees_page', error=str(exc)))
+    stats_mod.track(request, 'create_tree', username=g.user['username'],
+                    tree_id=tree_id, tree_name=name.strip())
+    return redirect(url_for('tree_view', tree_id=tree_id))
+
+
+@app.route('/tree/<int:tree_id>/settings', methods=['POST'])
+def tree_settings(tree_id):
+    resp = require_login()
+    if resp:
+        return resp
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    try:
+        db.update_tree(tree_id,
+                       name=request.form.get('name'),
+                       surname=request.form.get('surname'),
+                       description=request.form.get('description'))
+    except ValueError:
+        pass
+    return redirect(url_for('tree_view', tree_id=tree_id))
+
+
+@app.route('/tree/<int:tree_id>/delete', methods=['POST'])
+def tree_delete(tree_id):
+    resp = require_login()
+    if resp:
+        return resp
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    db.delete_tree(tree_id)
+    return redirect(url_for('my_trees_page'))
+
+
+# ---------------------------------------------------------------------------
+# 成员
+# ---------------------------------------------------------------------------
+@app.route('/api/tree/<int:tree_id>/members', methods=['POST'])
+def api_create_member(tree_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    data = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        member_id = db.create_member(tree_id, data)
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    stats_mod.track(request, 'add_member', username=g.user['username'],
+                    tree_id=tree_id, tree_name=tree['name'])
+    return jsonify({'ok': True, 'id': member_id,
+                    'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+@app.route('/api/tree/<int:tree_id>/members/<int:member_id>',
+           methods=['POST', 'PUT'])
+def api_update_member(tree_id, member_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    data = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        db.update_member(tree_id, member_id, data)
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    return jsonify({'ok': True, 'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+@app.route('/api/tree/<int:tree_id>/members/<int:member_id>/delete',
+           methods=['POST', 'DELETE'])
+def api_delete_member(tree_id, member_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    db.delete_member(tree_id, member_id)
+    stats_mod.track(request, 'delete_member', username=g.user['username'],
+                    tree_id=tree_id, tree_name=tree['name'])
+    return jsonify({'ok': True, 'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+# ---------------------------------------------------------------------------
+# 关系
+# ---------------------------------------------------------------------------
+@app.route('/api/tree/<int:tree_id>/relations', methods=['POST'])
+def api_add_relation(tree_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    data = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        relation_id = db.add_relation(
+            tree_id, data.get('from_member_id'), data.get('to_member_id'),
+            data.get('relation_type'), data.get('tag_id'))
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    if relation_id:
+        stats_mod.track(request, 'add_relation', username=g.user['username'],
+                        tree_id=tree_id, tree_name=tree['name'])
+    return jsonify({'ok': True, 'id': relation_id,
+                    'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+@app.route('/api/tree/<int:tree_id>/relations/<int:relation_id>/delete',
+           methods=['POST', 'DELETE'])
+def api_delete_relation(tree_id, relation_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    db.delete_relation(tree_id, relation_id)
+    return jsonify({'ok': True, 'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+# ---------------------------------------------------------------------------
+# 关系标签
+# ---------------------------------------------------------------------------
+@app.route('/api/tree/<int:tree_id>/tags', methods=['GET', 'POST'])
+def api_tags(tree_id):
+    tree = _tree_or_404(tree_id)
+    if request.method == 'GET':
+        _require_view(tree)
+        return jsonify({'ok': True, 'tags': db.list_tags(tree_id)})
+    _require_edit(tree)
+    data = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        tag_id = db.create_tag(tree_id, data.get('name'),
+                               data.get('tag_type', 'special'),
+                               data.get('color', '#64748b'))
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    return jsonify({'ok': True, 'id': tag_id, 'tags': db.list_tags(tree_id)})
+
+
+@app.route('/api/tree/<int:tree_id>/tags/<int:tag_id>/delete',
+           methods=['POST', 'DELETE'])
+def api_delete_tag(tree_id, tag_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    db.delete_tag(tree_id, tag_id)
+    return jsonify({'ok': True, 'tags': db.list_tags(tree_id)})
+
+
+# ---------------------------------------------------------------------------
+# CSV 导入
+# ---------------------------------------------------------------------------
+@app.route('/api/tree/<int:tree_id>/import', methods=['POST'])
+def api_import(tree_id):
+    tree = _tree_or_404(tree_id)
+    _require_edit(tree)
+    uploaded = request.files.get('file')
+    replace = request.form.get('replace') in ('1', 'on', 'true')
+    if uploaded:
+        raw = uploaded.read()
+        try:
+            text = raw.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            text = raw.decode('gb18030', errors='replace')
+    else:
+        text = request.form.get('csv') or ''
+    if not text.strip():
+        return jsonify({'ok': False, 'error': '没有可导入的内容'}), 400
+    try:
+        count = db.import_csv(tree_id, text, replace=replace)
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    stats_mod.track(request, 'import_members', username=g.user['username'],
+                    tree_id=tree_id, tree_name=tree['name'],
+                    amount=count)
+    return jsonify({'ok': True, 'count': count,
+                    'tree': db.build_tree(tree_id)[0],
+                    'stats': db.tree_statistics(tree_id)})
+
+
+@app.route('/tree/<int:tree_id>/export.csv')
+def export_csv(tree_id):
+    """导出与桌面版模板同格式的 CSV，方便在桌面版里继续编辑。"""
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    members = db.list_members(tree_id)
+    relations = db.list_relations(tree_id)
+    by_id = {m['id']: m for m in members}
+    father, mother, spouses = {}, {}, {}
+    for rel in relations:
+        a, b = rel['from_member_id'], rel['to_member_id']
+        if rel['relation_type'] == 'father':
+            father[a] = b
+        elif rel['relation_type'] == 'mother':
+            mother[a] = b
+        elif rel['relation_type'] == 'spouse':
+            spouses.setdefault(a, []).append(b)
+
+    def name_of(mid):
+        return by_id[mid]['name'] if mid in by_id else ''
+
+    import csv
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(['姓名', '姓氏', '字辈', '性别', '排序', '出生日期',
+                     '逝世日期', '是否离世', '籍贯', '职业', '父亲', '母亲',
+                     '配偶', '是否入赘', '是否招夫养子', '生平简介', '突出事迹'])
+    for m in members:
+        writer.writerow([
+            m['name'], m['surname'] or '', m['generation_word'] or '',
+            '男' if m['gender'] == 'male' else '女',
+            m['weight'] or '', m['birth_date'] or '', m['death_date'] or '',
+            '是' if m['is_deceased'] else '否', m['birth_place'] or '',
+            m['occupation'] or '', name_of(father.get(m['id'])),
+            name_of(mother.get(m['id'])),
+            ','.join(name_of(s) for s in spouses.get(m['id'], [])),
+            '是' if m['is_matrilocal'] else '否',
+            '是' if m['is_adopted_son'] else '否',
+            m['biography'] or '', m['remarkable_deeds'] or '',
+        ])
+    data = buf.getvalue().encode('utf-8-sig')
+    filename = '{}.csv'.format(tree['name'].replace('/', '_'))
+    return send_file(io.BytesIO(data), mimetype='text/csv; charset=utf-8',
+                     as_attachment=True,
+                     download_name=urllib.parse.quote(filename))
+
+
+@app.route('/tree/<int:tree_id>/export.json')
+def export_json(tree_id):
+    """导出 JSON（成员 + 关系 + 标签），便于备份或迁移。"""
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    payload = {
+        'format': 'zupu-tree-v1',
+        'exported_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'tree': {k: tree[k] for k in
+                 ('name', 'surname', 'description', 'is_public')},
+        'members': db.list_members(tree_id),
+        'relations': db.list_relations(tree_id),
+        'tags': db.list_tags(tree_id),
+    }
+    data = json.dumps(payload, ensure_ascii=False, indent=2).encode('utf-8')
+    filename = '{}.json'.format(tree['name'].replace('/', '_'))
+    return send_file(io.BytesIO(data), mimetype='application/json',
+                     as_attachment=True,
+                     download_name=urllib.parse.quote(filename))
+
+
+@app.route('/templates/member-import.csv')
+def download_import_template():
+    """下载与桌面版一致的导入模板。"""
+    try:
+        with open(config.SEED_PUBLIC_TREE_CSV, 'rb') as fp:
+            data = fp.read()
+    except OSError:
+        abort(404)
+    return send_file(io.BytesIO(data), mimetype='text/csv; charset=utf-8',
+                     as_attachment=True,
+                     download_name='族谱导入模板.csv')
+
+
+# ---------------------------------------------------------------------------
+# 下载页
+# ---------------------------------------------------------------------------
+def _human_size(n):
+    size = float(n)
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if size < 1024 or unit == 'TB':
+            return ('{:.0f} {}' if unit in ('B', 'TB')
+                    else '{:.1f} {}').format(size, unit)
+        size /= 1024.0
+    return '{} TB'.format(size)
+
+
+def _platform_of(name):
+    lower = name.lower()
+    for ext, p in _DOWNLOAD_PLATFORM_BY_EXT:
+        if lower.endswith(ext):
+            return p
+    return 'other'
+
+
+def _is_downloadable(name):
+    lower = name.lower()
+    return (not name.startswith('.')
+            and not lower.endswith(_DOWNLOAD_EXCLUDE_EXTS))
+
+
+def _arch_of(name):
+    lower = name.lower()
+    if 'arm64' in lower or 'aarch64' in lower:
+        return 'arm64'
+    if ('x64' in lower or 'win64' in lower or 'x86_64' in lower
+            or 'x86-64' in lower or 'amd64' in lower or 'intel' in lower
+            or 'universal' in lower):
+        return 'x64'
+    return ''
+
+
+def _format_family(name):
+    """同一种安装方式归为一类（msi/exe 都算 installer），用于去重槽位。"""
+    lower = name.lower()
+    for ext, family in _DOWNLOAD_FORMAT_FAMILY.items():
+        if lower.endswith(ext):
+            return family
+    return lower.rsplit('.', 1)[-1] if '.' in lower else 'other'
+
+
+_ARCH_LABELS = {
+    ('macos', 'arm64'): 'M 系列芯片（Apple Silicon）',
+    ('macos', 'x64'): 'Intel / 通用二进制',
+    ('windows', 'x64'): '64 位（Intel/AMD）',
+    ('windows', 'arm64'): 'ARM 版',
+    ('linux', 'x64'): '64 位（Intel/AMD）',
+    ('linux', 'arm64'): 'ARM 版',
+}
+
+
+def _arch_label(platform, arch):
+    return _ARCH_LABELS.get((platform, arch), '')
+
+
+def _local_download_items():
+    try:
+        names = sorted(os.listdir(config.DOWNLOADS_DIR))
+    except OSError:
+        names = []
+    items = []
+    for name in names:
+        path = os.path.join(config.DOWNLOADS_DIR, name)
+        if not os.path.isfile(path) or not _is_downloadable(name):
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        platform = _platform_of(name)
+        items.append({
+            'name': name,
+            'platform': platform,
+            'arch_label': _arch_label(platform, _arch_of(name)),
+            'size': _human_size(st.st_size),
+            'date': time.strftime('%Y-%m-%d', time.localtime(st.st_mtime)),
+            'sort_ts': st.st_mtime,
+            'url': url_for('download_file', filename=name),
+        })
+    return items
+
+
+_cos_list_cache = {'ts': 0.0, 'good': []}
+
+
+def _http_get(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'zupu-web'})
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return resp.read()
+
+
+def _cos_download_items():
+    """匿名列举 COS 桶，返回安装包条目；失败回退上次成功结果。"""
+    base = (config.COS_DOWNLOAD_BASE or '').rstrip('/')
+    if not base:
+        return []
+    now = time.time()
+    if now - _cos_list_cache['ts'] < config.COS_LIST_CACHE_SECONDS:
+        return _cos_list_cache['good']
+    items = []
+    try:
+        root = ET.fromstring(_http_get(base + '/?max-keys=1000'))
+        ns = ''
+        if root.tag.startswith('{'):
+            ns = root.tag[:root.tag.index('}') + 1]
+        for content in root.iter(ns + 'Contents'):
+            key = content.findtext(ns + 'Key') or ''
+            base_name = key.rsplit('/', 1)[-1]
+            if (not key or key.endswith('/')
+                    or not _is_downloadable(base_name)):
+                continue
+            modified = content.findtext(ns + 'LastModified') or ''
+            try:
+                sort_ts = time.mktime(
+                    time.strptime(modified[:19], '%Y-%m-%dT%H:%M:%S'))
+            except ValueError:
+                sort_ts = 0.0
+            platform = _platform_of(key)
+            items.append({
+                'name': base_name,
+                'platform': platform,
+                'arch_label': _arch_label(platform, _arch_of(key)),
+                'size': _human_size(int(content.findtext(ns + 'Size') or 0)),
+                'date': modified[:10],
+                'sort_ts': sort_ts,
+                'url': base + '/' + urllib.parse.quote(key),
+            })
+    except Exception:
+        return _cos_list_cache['good']
+    _cos_list_cache['ts'] = now
+    _cos_list_cache['good'] = items
+    return items
+
+
+_github_cache = {'ts': 0.0, 'tag': None}
+
+
+def _github_release():
+    repo = (config.GITHUB_REPO_URL or '').rstrip('/')
+    if repo.endswith('.git'):
+        repo = repo[:-len('.git')]
+    if not repo:
+        return None
+    now = time.time()
+    if now - _github_cache['ts'] < config.GITHUB_RELEASE_CACHE_SECONDS:
+        return {'tag': _github_cache['tag'], 'url': repo + '/releases'}
+    tag = None
+    try:
+        data = json.loads(_http_get(
+            'https://api.github.com/repos/'
+            + repo.split('github.com/', 1)[-1] + '/releases/latest'))
+        tag = data.get('tag_name') or None
+    except Exception:
+        pass
+    _github_cache['ts'] = now
+    _github_cache['tag'] = tag
+    return {'tag': tag, 'url': repo + '/releases'}
+
+
+def _list_download_groups():
+    """合并本地与 COS 清单，按平台分组。
+
+    去重槽位是「平台+架构+安装方式」：同一个 .dmg 只留最新一版，
+    但 mac 的 dmg 与 pkg、linux 的 AppImage 与 deb 各自独立保留。
+    """
+    by_name = {}
+    for it in _local_download_items() + _cos_download_items():
+        by_name.setdefault(it['name'], it)
+    latest = {}
+    for it in by_name.values():
+        key = (it['platform'], _arch_of(it['name']),
+               _format_family(it['name']))
+        cur = latest.get(key)
+        if cur is None or (it['sort_ts'], it['name']) > (cur['sort_ts'],
+                                                         cur['name']):
+            latest[key] = it
+    items = sorted(latest.values(), key=lambda it: (-it['sort_ts'], it['name']))
+    groups = []
+    for key in _DOWNLOAD_GROUP_ORDER:
+        files = [it for it in items if it['platform'] == key]
+        if not files:
+            continue
+        name, icon = _DOWNLOAD_GROUP_META[key]
+        groups.append({'name': name, 'icon': icon, 'files': files})
+    others = [it for it in items if it['platform'] == 'other']
+    if others:
+        groups.append({'name': '其他', 'icon': 'bi-file-earmark-zip',
+                       'files': others})
+    return groups
+
+
+@app.route('/download')
+def download_page():
+    return render_template('download.html',
+                           groups=_list_download_groups(),
+                           github=_github_release(),
+                           version=_latest_version())
+
+
+def _latest_version():
+    """取下载清单里最新的版本号用于页面标语（识别失败返回 None）。"""
+    for group in _list_download_groups():
+        for f in group['files']:
+            return f['date']
+    return None
+
+
+@app.route('/download/<path:filename>')
+def download_file(filename):
+    """以附件形式下发安装包；拒绝路径分隔符与目录穿越。"""
+    if (filename != os.path.basename(filename) or filename.startswith('.')
+            or filename != filename.strip()):
+        abort(404)
+    root = os.path.realpath(config.DOWNLOADS_DIR)
+    full = os.path.realpath(os.path.join(root, filename))
+    if not full.startswith(root + os.sep):
+        abort(403)
+    if not os.path.isfile(full):
+        abort(404)
+    return send_file(full, as_attachment=True, download_name=filename)
+
+
+# ---------------------------------------------------------------------------
+# 使用统计（密钥鉴权，不暴露页面存在）
+# ---------------------------------------------------------------------------
+@app.route('/admin/stats')
+def admin_stats():
+    expected = stats_mod.get_admin_key()
+    key = request.args.get('key') or request.cookies.get(
+        stats_mod.admin_cookie_name())
+    if not expected or not key or key != expected:
+        abort(404)
+
+    resp = make_response(render_template(
+        'admin_stats.html',
+        summary=stats_mod.query_summary(),
+        daily=stats_mod.query_daily(),
+        regions=stats_mod.query_regions(),
+        domains=stats_mod.query_domains(),
+        recent_visits=stats_mod.query_recent_visits(),
+        recent_events=stats_mod.query_recent_events(),
+        event_labels=EVENT_LABELS,
+    ))
+    if request.args.get('key') == expected:
+        resp.set_cookie(stats_mod.admin_cookie_name(), expected,
+                        max_age=365 * 86400, httponly=True, samesite='Lax')
+    return resp
+
+
+EVENT_LABELS = {
+    'register': '注册账号',
+    'create_tree': '创建族谱',
+    'import_members': '导入成员',
+    'add_member': '新增成员',
+    'add_relation': '新增关系',
+    'delete_member': '删除成员',
+}
+
+
+if __name__ == '__main__':
+    print('统计管理页密钥：', stats_mod.get_admin_key())
+    app.run(host=config.HOST, port=config.PORT, debug=config.DEBUG)
