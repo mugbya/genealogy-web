@@ -9,7 +9,8 @@
         </h1>
         <p class="hero-sub">
             用一棵树记住一族人：成员档案、夫妻父母子女关系、关系标签、
-            族谱树绘制与导出图片。网页版即开即用，桌面版数据存在自己电脑里。
+            族谱树绘制与导出图片，还能一键排版成册、打印成书。
+            网页版即开即用，桌面版数据存在自己电脑里。
         </p>
         <div class="hero-actions">
             {% if public_tree %}
@@ -39,23 +40,31 @@
         {% endif %}
     </div>
 
-    <!-- 三块能力 -->
+    <!-- 能力卡 -->
     <div class="row g-3 mt-2">
-        <div class="col-md-4">
+        <div class="col-sm-6 col-lg-3">
             <div class="panel feature-card">
                 <span class="feature-icon"><i class="bi bi-diagram-3"></i></span>
                 <h3>族谱树一屏看全</h3>
                 <p>按父母子女关系自动分代，夫妻成对展示，可缩放拖拽、点节点看详情，一键导出 PNG 留档。</p>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-sm-6 col-lg-3">
+            <div class="panel feature-card">
+                <span class="feature-icon"><i class="bi bi-book"></i></span>
+                <h3>成册打印成书</h3>
+                <p>传统牒记式（按户分列、中文页码）与现代族谱书（封面 → 目录 → 每人一页）两种版式，
+                   A4 排版、一页纸一页谱，直接打印或另存为 PDF。</p>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
             <div class="panel feature-card">
                 <span class="feature-icon"><i class="bi bi-tags"></i></span>
                 <h3>关系标签可自定义</h3>
                 <p>续弦、二夫人、收养、嫡出庶出、长子幺女、烈士老兵……每个标签自带颜色，谱面一眼看清。</p>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-sm-6 col-lg-3">
             <div class="panel feature-card">
                 <span class="feature-icon"><i class="bi bi-shield-lock"></i></span>
                 <h3>数据在你自己手里</h3>
@@ -88,10 +97,17 @@
                 </a>
             </div>
             <div class="col-lg-5">
-                <div class="panel h-100 p-3">
+                <div class="panel h-100 p-3 d-flex flex-column">
                     <div class="text-muted small mb-2">这是给大家看的示范谱，任何人都能浏览，但只有管理员能改数据。</div>
                     <img src="{{ url_for('static', filename='images/tree-view.png') }}"
-                         alt="族谱树示例" class="img-fluid rounded-3 border" loading="lazy">
+                         alt="族谱树示例" class="img-fluid rounded-3 border mb-3" loading="lazy">
+                    <div class="mt-auto">
+                        <a class="btn btn-brand w-100"
+                           href="{{ url_for('tree_book', tree_id=public_tree['id']) }}">
+                            <i class="bi bi-book"></i> 把这份谱排成书看看
+                        </a>
+                        <div class="text-muted small mt-2 text-center">不用注册，直接看两种成册版式</div>
+                    </div>
                 </div>
             </div>
         </div>

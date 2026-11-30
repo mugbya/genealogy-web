@@ -817,6 +817,218 @@ def tree_statistics(tree_id):
 
 
 # ---------------------------------------------------------------------------
+# 成册（打印 / 导出 PDF）用的分组
+# ---------------------------------------------------------------------------
+
+# 中文数字：页码、代数都用它，和桌面版一致
+_CN_DIGITS = '零壹贰叁肆伍陆柒捌玖'
+
+
+def to_chinese_num(num):
+    """1 -> 壹，10 -> 拾，12 -> 拾贰，35 -> 叁拾伍；超出两位数原样返回。"""
+    try:
+        num = int(num)
+    except (TypeError, ValueError):
+        return str(num)
+    if num < 0:
+        return str(num)
+    if num < 10:
+        return _CN_DIGITS[num]
+    if num < 100:
+        tens, ones = divmod(num, 10)
+        head = '' if tens == 1 else _CN_DIGITS[tens]
+        return head + '拾' + (_CN_DIGITS[ones] if ones else '')
+    return str(num)
+
+
+def _index_relations(members, relations):
+    """把扁平关系整理成按成员索引的父/母/配偶/子女。"""
+    by_id = {m['id']: m for m in members}
+    father, mother = {}, {}
+    spouses = {m['id']: [] for m in members}
+    children = {m['id']: [] for m in members}
+    for rel in relations:
+        a, b, kind = rel['from_member_id'], rel['to_member_id'], \
+            rel['relation_type']
+        if a not in by_id or b not in by_id:
+            continue
+        if kind == 'father':
+            father[a] = b
+            children[b].append(a)
+        elif kind == 'mother':
+            mother[a] = b
+            children[b].append(a)
+        elif kind == 'spouse':
+            if b not in spouses[a]:
+                spouses[a].append(b)
+            if a not in spouses[b]:
+                spouses[b].append(a)
+    return by_id, father, mother, spouses, children
+
+
+def book_family_units(tree_id, surname=None):
+    """牒记式成册用：按「户」分组，每户 = 户主 + 配偶 + 子女。
+
+    一户对应一对夫妻（或独身但有子女者），这样每个人既出现在父辈的
+    「子」行里，自己也能成户记载本支，与传统牒记谱的写法一致。
+    只把配偶关系并成一组——兄弟姐妹各自成户，否则整谱会被并成一两户。
+    """
+    members = list_members(tree_id)
+    if not members:
+        return []
+    relations = list_relations(tree_id)
+    by_id, father, mother, spouses, children = _index_relations(
+        members, relations)
+
+    def is_own(m):
+        """本族成员：姓氏匹配（没填姓氏的视为本族，与桌面版一致）。"""
+        if not surname:
+            return True
+        return not m['surname'] or m['surname'] == surname
+
+    own_ids = {m['id'] for m in members if is_own(m)}
+
+    # 夫妻并成一组；不并兄弟姐妹
+    root_of = {m['id']: m['id'] for m in members}
+
+    def find(x):
+        while root_of[x] != x:
+            root_of[x] = root_of[root_of[x]]
+            x = root_of[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            root_of[rb] = ra
+
+    for mid, spouse_ids in spouses.items():
+        for sid in spouse_ids:
+            union(mid, sid)
+
+    def head_priority(mid):
+        m = by_id[mid]
+        return (
+            0 if children.get(mid) else 1,      # 有子女优先当户主
+            0 if mid in own_ids else 1,          # 本族姓氏优先
+            0 if m['gender'] == 'male' else 1,   # 男性优先
+            m['generation'] or 999,
+            m['id'],
+        )
+
+    # 候选户主：有配偶或有子女的人才成户，未婚无子女者只作为父辈的「子」出现
+    groups = {}
+    for mid in by_id:
+        if not spouses.get(mid) and not children.get(mid):
+            continue
+        groups.setdefault(find(mid), []).append(mid)
+
+    heads = {root: sorted(ids, key=head_priority)[0]
+             for root, ids in groups.items()}
+
+    # 先确定所有户主，才知道谁是「别人家的配偶」，避免重复计入子女
+    spouse_ids_of_heads = set()
+    for hid in heads.values():
+        spouse_ids_of_heads.update(spouses.get(hid, []))
+
+    units = []
+    for root in sorted(heads, key=lambda r: head_priority(heads[r])):
+        head_id = heads[root]
+        head = by_id[head_id]
+
+        spouse_objs = []
+        for sid in spouses.get(head_id, []):
+            tag = None
+            for rel in relations:
+                if rel['relation_type'] == 'spouse' and \
+                        {rel['from_member_id'], rel['to_member_id']} == \
+                        {head_id, sid}:
+                    tag = rel.get('tag_name')
+                    break
+            spouse_objs.append({'member': by_id[sid], 'tag': tag})
+
+        # 子女取「本人 + 所有配偶」名下的并集，同一孩子只列一次
+        child_ids = []
+        for pid in [head_id] + spouses.get(head_id, []):
+            for cid in children.get(pid, []):
+                if cid not in child_ids:
+                    child_ids.append(cid)
+        kid_objs = [by_id[c] for c in child_ids]
+        kid_objs.sort(key=lambda m: (-(m['weight'] or 0),
+                                     m['birth_date'] or '9999', m['id']))
+
+        units.append({
+            'head': head,
+            'generation': head['generation'] or 1,
+            'spouses': spouse_objs,
+            'children': kid_objs,
+            'father': by_id.get(father.get(head_id)),
+            'mother': by_id.get(mother.get(head_id)),
+        })
+
+    units.sort(key=lambda u: (u['generation'], u['head']['id']))
+    return units
+
+
+def book_generation_groups(tree_id):
+    """现代族谱书用：按代数分组，用于目录与分册区间。"""
+    members = list_members(tree_id)
+    groups = {}
+    for m in members:
+        groups.setdefault(m['generation'] or 1, []).append(m)
+    out = []
+    for gen in sorted(groups):
+        out.append({'generation': gen,
+                    'members': sorted(groups[gen],
+                                      key=lambda m: (m['weight'] or 0,
+                                                     m['birth_date'] or '9999',
+                                                     m['id']))})
+    return out
+
+
+def book_member_relations(tree_id):
+    """每位成员的亲属，供现代族谱书的详情页使用。"""
+    members = list_members(tree_id)
+    relations = list_relations(tree_id)
+    by_id, father, mother, spouses, children = _index_relations(
+        members, relations)
+    out = {}
+    for mid in by_id:
+        out[mid] = {
+            'father': by_id.get(father.get(mid)),
+            'mother': by_id.get(mother.get(mid)),
+            'spouses': [by_id[s] for s in spouses.get(mid, [])],
+            'children': [by_id[c] for c in children.get(mid, [])],
+        }
+    return out
+
+
+def book_volumes(tree_id, size=6):
+    """把牒记式的户按 size 户一册切分，返回 [{index, units, start_gen, end_gen}]。"""
+    units = book_family_units(tree_id, _tree_surname(tree_id))
+    if not units:
+        return []
+    volumes = []
+    for i in range(0, len(units), size):
+        chunk = units[i:i + size]
+        gens = [u['generation'] for u in chunk]
+        volumes.append({
+            'index': len(volumes) + 1,
+            'units': chunk,
+            'start_gen': min(gens),
+            'end_gen': max(gens),
+        })
+    return volumes
+
+
+def _tree_surname(tree_id):
+    with connect() as conn:
+        row = conn.execute('SELECT surname FROM trees WHERE id = ?',
+                           (tree_id,)).fetchone()
+        return (row['surname'] if row else None) or None
+
+
+# ---------------------------------------------------------------------------
 # CSV 导入（兼容桌面版模板：姓名,姓氏,字辈,性别,排序,出生日期,逝世日期,
 #          是否离世,籍贯,职业,父亲,母亲,配偶,是否入赘,是否招夫养子,
 #          生平简介,突出事迹）

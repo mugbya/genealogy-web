@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}成册导出 · {{ tree['name'] }} · {{ site_name }}{% endblock %}
+
+{# 成册页不复用站点的 Bootstrap 外观，打印时只留纸张本身 #}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/book.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="book-toolbar no-print">
+    <div class="book-toolbar-left">
+        <a class="btn btn-sm btn-light" href="{{ url_for('tree_view', tree_id=tree['id']) }}">
+            <i class="bi bi-arrow-left"></i> 返回族谱
+        </a>
+        <div class="book-title">
+            <strong>{{ tree['name'] }}</strong>
+            <span class="book-title-sub">成册预览</span>
+        </div>
+    </div>
+
+    <div class="book-toolbar-right">
+        <div class="btn-group btn-group-sm" role="group" aria-label="版式">
+            <a class="btn {{ 'btn-brand' if style == 'modern' else 'btn-outline-brand' }}"
+               href="{{ url_for('tree_book', tree_id=tree['id'], style='modern') }}">
+                现代族谱书
+            </a>
+            <a class="btn {{ 'btn-brand' if style == 'traditional' else 'btn-outline-brand' }}"
+               href="{{ url_for('tree_book', tree_id=tree['id'], style='traditional') }}">
+                传统牒记式
+            </a>
+        </div>
+
+        {% if style == 'traditional' and volumes|length > 1 %}
+        <select class="form-select form-select-sm book-volume-select"
+                onchange="location.href=this.value">
+            <option value="{{ url_for('tree_book', tree_id=tree['id'], style='traditional') }}">
+                全部 {{ volumes|length }} 册（总 {{ units|length }} 户）
+            </option>
+            {% for v in volumes %}
+            <option value="{{ url_for('tree_book', tree_id=tree['id'], style='traditional', volume=v.index) }}"
+                    {{ 'selected' if volume_no == v.index else '' }}>
+                第 {{ v.index }} 册（第 {{ v.start_gen }}~{{ v.end_gen }} 代 · {{ v.units|length }} 户）
+            </option>
+            {% endfor %}
+        </select>
+        {% endif %}
+
+        <button class="btn btn-sm btn-outline-secondary" id="btnPrint" type="button">
+            <i class="bi bi-printer"></i> 打印 / 存 PDF
+        </button>
+        <a class="btn btn-sm btn-outline-secondary"
+           href="{{ url_for('tree_book_export', tree_id=tree['id'], style=style, volume=volume_no or '') }}">
+            <i class="bi bi-filetype-html"></i> 下载 HTML
+        </a>
+    </div>
+</div>
+
+<div class="book-tools-hint no-print">
+    <i class="bi bi-info-circle"></i>
+    点「打印 / 存 PDF」后，在打印对话框里选择「另存为 PDF」即可得到可打印成册的文件。
+    纸张建议 A4、边距选「默认」、勾选「背景图形」以保留边框与底色。
+</div>
+
+{% if not units and not generations %}
+<div class="book-empty no-print">
+    <i class="bi bi-journal-x"></i>
+    <p>这个族谱还没有成员，先添加成员后再来成册。</p>
+    <a class="btn btn-brand btn-sm" href="{{ url_for('tree_view', tree_id=tree['id']) }}">去添加成员</a>
+</div>
+{% endif %}
+
+{% if style == 'traditional' %}
+    {% include "book_traditional.html" %}
+{% else %}
+    {% include "book_modern.html" %}
+{% endif %}
+
+<script>
+    document.getElementById('btnPrint').addEventListener('click', function () {
+        window.print();
+    });
+</script>
+{% endblock %}

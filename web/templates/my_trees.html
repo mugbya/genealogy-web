@@ -43,6 +43,9 @@
                         <ul class="dropdown-menu dropdown-menu-end">
                             <li><a class="dropdown-item" href="{{ url_for('tree_view', tree_id=t['id']) }}">
                                 <i class="bi bi-diagram-3"></i> 打开</a></li>
+                            <li><a class="dropdown-item" href="{{ url_for('tree_book', tree_id=t['id']) }}">
+                                <i class="bi bi-book"></i> 成册导出（打印 / PDF）</a></li>
+                            <li><hr class="dropdown-divider"></li>
                             <li><a class="dropdown-item" href="{{ url_for('export_csv', tree_id=t['id']) }}">
                                 <i class="bi bi-filetype-csv"></i> 导出 CSV</a></li>
                             <li><a class="dropdown-item" href="{{ url_for('export_json', tree_id=t['id']) }}">

@@ -1,0 +1,109 @@
+{# 传统牒记式：A4 纸，每页 6 户，一户 = 户主 + 配偶 + 子女 #}
+{% set per_page = 6 %}
+{% set source = volume_units if volume_units is defined and volume_units else units %}
+{% set pages = [] %}
+{% for i in range(0, source|length, per_page) %}
+    {% set _ = pages.append(source[i:i + per_page]) %}
+{% endfor %}
+{% if not pages %}
+    {% set _ = pages.append([]) %}
+{% endif %}
+
+<div class="book-sheet-stack">
+    {% for page_units in pages %}
+    {% set page_no = loop.index %}
+    <section class="sheet sheet-dieji">
+        {# 双线边框 + 四角装饰 #}
+        <div class="sheet-frame sheet-frame-outer"></div>
+        <div class="sheet-frame sheet-frame-inner"></div>
+        <div class="corner corner-tl"></div>
+        <div class="corner corner-tr"></div>
+        <div class="corner corner-bl"></div>
+        <div class="corner corner-br"></div>
+
+        <header class="dieji-head">
+            <h1 class="dieji-title">
+                {{ tree['name'] }}<span class="dieji-title-suffix">牒</span>
+            </h1>
+            <div class="dieji-rule"></div>
+            <p class="dieji-sub">
+                {{ tree['surname'] or '' }}{{ '氏' if tree['surname'] else '' }}家族世系
+                {%- if volume_no and volumes|length > 1 %}
+                · 第 {{ volume_no }} 册（第 {{ volume_units[0].generation if volume_units else 1 }}~{{ volume_units[-1].generation if volume_units else 1 }} 代）
+                {%- endif %}
+            </p>
+        </header>
+
+        <div class="dieji-units">
+            {% for unit in page_units %}
+            <article class="family-unit">
+                <div class="unit-generation">
+                    第{{ to_cn(unit.generation) }}代
+                </div>
+
+                <div class="unit-headline">
+                    {% if unit.head['generation_word'] %}
+                    <span class="unit-word">{{ unit.head['generation_word'] }}</span>
+                    {% endif %}
+                    <span class="unit-name">{{ unit.head['name'] }}</span>
+                    <span class="unit-meta">
+                        {{ '男' if unit.head['gender'] == 'male' else '女' }}
+                        {%- if unit.head['birth_date'] %} · {{ unit.head['birth_date'][:4] }}{% endif %}
+                        {%- if unit.head['is_deceased'] %} · 殁{% if unit.head['death_date'] %} {{ unit.head['death_date'][:4] }}{% endif %}{% endif %}
+                    </span>
+                    {% for sp in unit.spouses %}
+                    <span class="unit-spouse">
+                        <span class="unit-spouse-label">配</span>
+                        {% if sp.tag %}<span class="unit-spouse-tag">{{ sp.tag }}</span>{% endif %}
+                        <span class="unit-spouse-name">{{ sp.member['name'] }}</span>
+                    </span>
+                    {% endfor %}
+                </div>
+
+                {% set facts = [] %}
+                {% if unit.head['birth_place'] %}{% set _ = facts.append('籍贯 ' ~ unit.head['birth_place']) %}{% endif %}
+                {% if unit.head['occupation'] %}{% set _ = facts.append('业 ' ~ unit.head['occupation']) %}{% endif %}
+                {% if facts %}
+                <div class="unit-facts">{{ facts|join(' · ') }}</div>
+                {% endif %}
+
+                {% if unit.head['remarkable_deeds'] %}
+                <div class="unit-deeds">功 · {{ unit.head['remarkable_deeds'] }}</div>
+                {% endif %}
+
+                {% if unit.head['biography'] %}
+                <div class="unit-bio">{{ unit.head['biography'] }}</div>
+                {% endif %}
+
+                {% if unit.children %}
+                <div class="unit-children">
+                    <span class="unit-children-label">子</span>
+                    {% for child in unit.children %}
+                    <span class="unit-child">
+                        {{ child['name'] }}
+                        {# 名字里已经含字辈时不再重复标注，避免「贾代化代」这种叠字 #}
+                        {%- if child['generation_word'] and child['generation_word'] not in child['name'] -%}
+                        <sup class="unit-child-word">{{ child['generation_word'] }}</sup>
+                        {%- endif -%}
+                        {%- if child['is_deceased'] %}<i class="unit-child-dead">*</i>{% endif -%}
+                    </span>{% if not loop.last %}<span class="unit-child-sep">、</span>{% endif %}
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </article>
+            {% endfor %}
+
+            {# 补足空白格，保证每页 6 户的版式节奏 #}
+            {% for _ in range(page_units|length, per_page) %}
+            <div class="family-unit family-unit-blank"></div>
+            {% endfor %}
+        </div>
+
+        <footer class="sheet-foot">
+            <span class="sheet-foot-motto">{{ motto }}</span>
+            <span class="sheet-foot-count">共录 {{ units|length }} 户</span>
+        </footer>
+        <div class="sheet-page-no">第 {{ to_cn(page_no) }} 页</div>
+    </section>
+    {% endfor %}
+</div>

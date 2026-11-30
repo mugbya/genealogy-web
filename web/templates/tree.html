@@ -36,9 +36,14 @@
             <i class="bi bi-collection"></i> 我的族谱
         </a>
         {% endif %}
+        {# 成册导出单独成钮：这是最容易被忽略、也最值得给人看的功能，不藏在菜单里 #}
+        <a class="btn btn-brand btn-sm" href="{{ url_for('tree_book', tree_id=tree['id']) }}"
+           title="生成可打印 / 存 PDF 的族谱书">
+            <i class="bi bi-book"></i> 成册导出
+        </a>
         <div class="dropdown">
             <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="dropdown">
-                <i class="bi bi-box-arrow-up"></i> 导出 / 导入
+                <i class="bi bi-arrow-left-right"></i> 导入 / 导出
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
                 <li><a class="dropdown-item" href="{{ url_for('export_csv', tree_id=tree['id']) }}">
@@ -51,11 +56,15 @@
                 <li><hr class="dropdown-divider"></li>
                 <li><button class="dropdown-item" data-bs-toggle="modal" data-bs-target="#importModal">
                     <i class="bi bi-upload"></i> 从 CSV 导入成员</button></li>
-                <li><button class="dropdown-item" data-bs-toggle="modal" data-bs-target="#treeSettingsModal">
-                    <i class="bi bi-gear"></i> 族谱设置</button></li>
                 {% endif %}
             </ul>
         </div>
+        {% if editable %}
+        <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal"
+                data-bs-target="#treeSettingsModal" title="族谱设置">
+            <i class="bi bi-gear"></i><span class="d-none d-sm-inline"> 族谱设置</span>
+        </button>
+        {% endif %}
     </div>
 </div>
 

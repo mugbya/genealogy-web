@@ -1,0 +1,896 @@
+/* ===========================================================================
+   成册页（打印 / 导出 PDF）样式
+   ---------------------------------------------------------------------------
+   设计要点：
+   1. 屏幕上每「页」是固定 210×297mm（A4）的白纸，带投影，一页一页往下排。
+   2. 打印时 @page 把页边距归零，纸张尺寸交给浏览器 A4，.sheet 自己撑满
+      一页并用 break-after: page 强制换页，做到「所见即所印」。
+   3. 所有颜色用 print-color-adjust: exact 保留，否则打印机会把底色/边框丢掉。
+   4. 字号全部用 pt/mm，避免屏幕 px 与打印纸张换算不一致。
+   =========================================================================== */
+
+:root {
+    --paper-ink: #2b2118;
+    --paper-ink-soft: #6b5b4a;
+    --paper-ink-faint: #a89a86;
+    --paper-line: #c9b48c;
+    --paper-line-soft: #e6d9bd;
+    --paper-brand: #92400e;
+    --paper-brand-soft: #b45309;
+    --paper-bg: #fffbeb;
+    --paper-bg-warm: #fdf6e3;
+}
+
+/* --------------------------------------------------------------------------
+   工具栏（打印时隐藏）
+   -------------------------------------------------------------------------- */
+.book-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: .75rem 1rem;
+    margin-bottom: .75rem;
+    background: #fff;
+    border: 1px solid #e7e5e4;
+    border-radius: .75rem;
+}
+
+.book-toolbar-left,
+.book-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+
+.book-title {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    padding-left: .25rem;
+}
+
+.book-title strong { color: var(--paper-ink); }
+
+.book-title-sub {
+    font-size: .8rem;
+    color: #78716c;
+}
+
+.book-volume-select { width: auto; max-width: 20rem; }
+
+.book-tools-hint {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    margin-bottom: 1rem;
+    padding: .55rem .85rem;
+    font-size: .82rem;
+    color: #78716c;
+    background: #fafaf9;
+    border: 1px dashed #d6d3d1;
+    border-radius: .5rem;
+}
+
+.book-empty {
+    padding: 4rem 1rem;
+    text-align: center;
+    color: #78716c;
+}
+
+.book-empty i { font-size: 2.5rem; color: #d6d3d1; }
+.book-empty p { margin: .75rem 0 1rem; }
+
+/* --------------------------------------------------------------------------
+   纸张
+   -------------------------------------------------------------------------- */
+.book-sheet-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    padding-bottom: 2rem;
+}
+
+.sheet {
+    position: relative;
+    box-sizing: border-box;
+    width: 210mm;
+    min-height: 297mm;
+    padding: 16mm 18mm;
+    background: #fff;
+    color: var(--paper-ink);
+    font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun",
+                 "STSong", "Microsoft YaHei", serif;
+    font-size: 10.5pt;
+    line-height: 1.7;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .12);
+    break-after: page;
+    page-break-after: always;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+}
+
+.sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+}
+
+/* 双线边框 + 四角装饰（传统牒记式与封面共用） */
+.sheet-frame {
+    position: absolute;
+    pointer-events: none;
+}
+
+.sheet-frame-outer {
+    inset: 6mm;
+    border: 1.2pt solid var(--paper-brand);
+}
+
+.sheet-frame-inner {
+    inset: 8.5mm;
+    border: .5pt solid var(--paper-line);
+}
+
+.corner {
+    position: absolute;
+    width: 7mm;
+    height: 7mm;
+    border-color: var(--paper-brand);
+    border-style: solid;
+    border-width: 0;
+    pointer-events: none;
+}
+
+.corner-tl { top: 4mm; left: 4mm; border-top-width: 1.5pt; border-left-width: 1.5pt; }
+.corner-tr { top: 4mm; right: 4mm; border-top-width: 1.5pt; border-right-width: 1.5pt; }
+.corner-bl { bottom: 4mm; left: 4mm; border-bottom-width: 1.5pt; border-left-width: 1.5pt; }
+.corner-br { bottom: 4mm; right: 4mm; border-bottom-width: 1.5pt; border-right-width: 1.5pt; }
+
+/* --------------------------------------------------------------------------
+   传统牒记式
+   -------------------------------------------------------------------------- */
+.sheet-dieji {
+    background: var(--paper-bg);
+    background-image:
+        radial-gradient(circle at 20% 10%, rgba(217, 179, 116, .10), transparent 45%),
+        radial-gradient(circle at 82% 88%, rgba(217, 179, 116, .10), transparent 45%);
+    min-height: 297mm;
+    height: 297mm;
+    display: flex;
+    flex-direction: column;
+}
+
+.dieji-head {
+    flex: none;
+    text-align: center;
+    padding-top: 2mm;
+    margin-bottom: 4mm;
+}
+
+.dieji-title {
+    margin: 0;
+    font-size: 22pt;
+    font-weight: 700;
+    letter-spacing: .22em;
+    color: var(--paper-ink);
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+}
+
+.dieji-title-suffix {
+    font-size: 14pt;
+    margin-left: .3em;
+    color: var(--paper-brand);
+}
+
+.dieji-rule {
+    width: 38mm;
+    height: .8pt;
+    margin: 2mm auto 1.5mm;
+    background: var(--paper-line);
+}
+
+.dieji-sub {
+    margin: 0;
+    font-size: 8.5pt;
+    letter-spacing: .14em;
+    color: var(--paper-ink-soft);
+}
+
+.dieji-units {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2.6mm;
+    min-height: 0;
+}
+
+.family-unit {
+    box-sizing: border-box;
+    padding: 2.2mm 3mm;
+    background: rgba(255, 255, 255, .62);
+    border: .5pt solid var(--paper-line-soft);
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.family-unit-blank {
+    background: transparent;
+    border-style: dashed;
+    border-color: rgba(201, 180, 140, .35);
+}
+
+.unit-generation {
+    font-size: 7.5pt;
+    font-weight: 700;
+    letter-spacing: .05em;
+    color: var(--paper-brand-soft);
+    margin-bottom: .6mm;
+}
+
+.unit-headline {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 1.6mm;
+    margin-bottom: .8mm;
+}
+
+.unit-word {
+    display: inline-block;
+    padding: 0 1.2mm;
+    font-size: 7.5pt;
+    line-height: 1.6;
+    color: var(--paper-brand);
+    background: rgba(253, 230, 138, .55);
+    border: .4pt solid var(--paper-line);
+}
+
+.unit-name {
+    font-size: 12pt;
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--paper-ink);
+}
+
+.unit-meta {
+    font-size: 7.5pt;
+    color: var(--paper-ink-faint);
+}
+
+.unit-spouse {
+    display: inline-flex;
+    align-items: baseline;
+    gap: .8mm;
+    font-size: 9pt;
+    color: var(--paper-ink-soft);
+}
+
+.unit-spouse-label {
+    font-size: 7.5pt;
+    color: var(--paper-ink-faint);
+}
+
+.unit-spouse-tag {
+    font-size: 7pt;
+    padding: 0 .8mm;
+    color: var(--paper-brand-soft);
+    border: .3pt solid var(--paper-line);
+}
+
+.unit-spouse-name { color: var(--paper-ink); }
+
+.unit-facts {
+    margin-left: 4mm;
+    font-size: 8pt;
+    color: var(--paper-ink-soft);
+}
+
+.unit-deeds {
+    margin-left: 4mm;
+    font-size: 8pt;
+    color: var(--paper-brand-soft);
+}
+
+.unit-bio {
+    margin: .6mm 0 0 4mm;
+    font-size: 8pt;
+    line-height: 1.6;
+    color: var(--paper-ink-soft);
+    /* 简介最多两行，避免单户撑破一页 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.unit-children {
+    margin: 1mm 0 0 4mm;
+    font-size: 9pt;
+    line-height: 1.6;
+}
+
+.unit-children-label {
+    font-size: 7.5pt;
+    color: var(--paper-ink-faint);
+    margin-right: 1mm;
+}
+
+.unit-child { color: var(--paper-ink); }
+
+.unit-child-word {
+    font-size: 6.5pt;
+    color: var(--paper-brand-soft);
+    vertical-align: super;
+}
+
+.unit-child-dead {
+    font-style: normal;
+    color: var(--paper-ink-faint);
+}
+
+.unit-child-sep { color: var(--paper-ink-faint); }
+
+/* --------------------------------------------------------------------------
+   现代族谱书
+   -------------------------------------------------------------------------- */
+.sheet-modern,
+.sheet-person {
+    background: #fff;
+}
+
+.sheet-cover {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: linear-gradient(to bottom, #fffbeb, #fef3c7);
+    height: 297mm;
+}
+
+/* --- 封面 --- */
+.cover-badge {
+    margin-top: 22mm;
+    width: 46mm;
+    height: 46mm;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #fef3c7, #fde68a);
+    border: 1.5pt solid var(--paper-brand);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+}
+
+.cover-badge-inner {
+    width: 36mm;
+    height: 36mm;
+    border-radius: 50%;
+    border: .8pt solid var(--paper-brand-soft);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.cover-badge-char {
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+    font-size: 30pt;
+    color: #78350f;
+}
+
+.cover-title-block {
+    margin-top: 12mm;
+    text-align: center;
+    padding: 0 12mm;
+}
+
+.cover-family {
+    margin: 0;
+    font-size: 30pt;
+    font-weight: 700;
+    letter-spacing: .3em;
+    color: #78350f;
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+    text-indent: .3em; /* 抵消末字多出的字距 */
+}
+
+.cover-kind {
+    margin: 1.5mm 0 0;
+    font-size: 13pt;
+    letter-spacing: .5em;
+    color: var(--paper-brand-soft);
+    text-indent: .5em;
+}
+
+.cover-ornament {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4mm;
+    margin: 7mm 0;
+}
+
+.cover-ornament-line {
+    width: 26mm;
+    height: .6pt;
+    background: linear-gradient(to right, transparent, var(--paper-line));
+}
+
+.cover-ornament-line-right {
+    background: linear-gradient(to left, transparent, var(--paper-line));
+}
+
+.cover-ornament-dots {
+    font-size: 7pt;
+    letter-spacing: .3em;
+    color: var(--paper-line);
+}
+
+.cover-tag {
+    display: inline-block;
+    padding: 1.2mm 5mm;
+    font-size: 9.5pt;
+    letter-spacing: .12em;
+    color: #78350f;
+    background: rgba(255, 251, 235, .85);
+    border: .5pt solid var(--paper-brand-soft);
+}
+
+.cover-motto {
+    margin: 10mm 16mm 0;
+    padding: 3.5mm 5mm;
+    text-align: center;
+    background: rgba(254, 243, 199, .6);
+    border: .5pt solid #fcd34d;
+}
+
+.cover-motto p {
+    margin: 0;
+    font-size: 9.5pt;
+    font-style: italic;
+    line-height: 1.8;
+    color: #78350f;
+}
+
+.cover-footer {
+    margin-top: auto;
+    margin-bottom: 16mm;
+    text-align: center;
+}
+
+.cover-count {
+    margin: 0;
+    font-size: 10.5pt;
+    color: var(--paper-brand-soft);
+}
+
+.cover-count strong {
+    font-size: 13pt;
+    color: #78350f;
+}
+
+.cover-sub {
+    margin: 1.5mm 0 0;
+    font-size: 8.5pt;
+    letter-spacing: .08em;
+    color: var(--paper-ink-soft);
+}
+
+.cover-date {
+    margin: 3mm 0 0;
+    font-size: 8pt;
+    letter-spacing: .1em;
+    color: var(--paper-ink-faint);
+}
+
+/* --- 目录 --- */
+.sheet-modern {
+    padding: 18mm 20mm;
+}
+
+.modern-head {
+    text-align: center;
+    padding-bottom: 4mm;
+    margin-bottom: 6mm;
+    border-bottom: 1pt solid var(--paper-line);
+}
+
+.modern-title {
+    margin: 0;
+    font-size: 17pt;
+    font-weight: 700;
+    letter-spacing: .18em;
+    color: #78350f;
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+}
+
+.modern-subtitle {
+    margin: 2mm 0 0;
+    font-size: 11pt;
+    letter-spacing: .6em;
+    color: var(--paper-brand-soft);
+    text-indent: .6em;
+}
+
+.toc-group {
+    margin-bottom: 4.5mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.toc-gen {
+    font-size: 9.5pt;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: var(--paper-brand);
+    padding-bottom: 1mm;
+    margin-bottom: 1.5mm;
+    border-bottom: .4pt solid var(--paper-line-soft);
+}
+
+.toc-gen-count {
+    margin-left: 2mm;
+    font-size: 7.5pt;
+    font-weight: 400;
+    color: var(--paper-ink-faint);
+}
+
+.toc-list {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: .8mm 3mm;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.toc-item {
+    display: flex;
+    align-items: baseline;
+    gap: 1mm;
+    font-size: 9.5pt;
+    color: var(--paper-ink);
+    border-bottom: .3pt dotted rgba(201, 180, 140, .6);
+    padding-bottom: .4mm;
+}
+
+.toc-name { letter-spacing: .02em; }
+
+.toc-word {
+    font-size: 7pt;
+    color: var(--paper-brand-soft);
+}
+
+.toc-dead {
+    margin-left: auto;
+    font-size: 6.5pt;
+    color: var(--paper-ink-faint);
+}
+
+/* --- 个人页 --- */
+.sheet-person {
+    padding: 20mm 22mm;
+}
+
+.person-head {
+    text-align: center;
+    margin-bottom: 3mm;
+}
+
+.person-name {
+    margin: 0;
+    font-size: 24pt;
+    font-weight: 700;
+    letter-spacing: .14em;
+    color: #1c1917;
+    font-family: "Songti SC", "STSong", "SimSun", serif;
+    text-indent: .14em;
+}
+
+.person-dead {
+    font-size: 11pt;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--paper-ink-faint);
+}
+
+.person-gen {
+    margin: 1.5mm 0 0;
+    font-size: 9pt;
+    letter-spacing: .12em;
+    color: var(--paper-brand-soft);
+}
+
+.person-rule {
+    margin: 4mm 0 5mm;
+    border: none;
+    border-top: 1pt solid #44403c;
+}
+
+.person-facts {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5pt;
+}
+
+.person-facts th,
+.person-facts td {
+    padding: 2mm 1mm;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: .3pt solid #e7e5e4;
+}
+
+.person-facts th {
+    width: 16mm;
+    font-weight: 400;
+    color: #78716c;
+    white-space: nowrap;
+}
+
+.person-facts td {
+    width: auto;
+    color: #292524;
+}
+
+.person-section {
+    margin-top: 7mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+.person-section-title {
+    margin: 0 0 1.5mm;
+    font-size: 11pt;
+    font-weight: 700;
+    letter-spacing: .08em;
+    color: #292524;
+}
+
+.person-section-rule {
+    width: 14mm;
+    height: .8pt;
+    margin-bottom: 2.5mm;
+    background: #44403c;
+}
+
+.person-rel {
+    margin: 0;
+    font-size: 9.5pt;
+}
+
+.person-rel-row {
+    display: flex;
+    gap: 3mm;
+    padding: .8mm 0;
+}
+
+.person-rel-row dt {
+    width: 14mm;
+    flex: none;
+    color: #78716c;
+}
+
+.person-rel-row dd {
+    margin: 0;
+    color: #292524;
+}
+
+.person-prose {
+    margin: 0;
+    font-size: 10pt;
+    line-height: 1.9;
+    color: #292524;
+    text-align: justify;
+}
+
+.person-prose-deeds {
+    color: var(--paper-brand);
+}
+
+/* --------------------------------------------------------------------------
+   页脚 / 页码
+   -------------------------------------------------------------------------- */
+.sheet-foot {
+    position: absolute;
+    left: 22mm;
+    right: 22mm;
+    bottom: 11mm;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4mm;
+    font-size: 7.5pt;
+    color: var(--paper-ink-faint);
+    letter-spacing: .06em;
+}
+
+.sheet-dieji .sheet-foot {
+    left: 20mm;
+    right: 20mm;
+    bottom: 9.5mm;
+}
+
+.sheet-foot-motto {
+    font-style: italic;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sheet-foot-count { flex: none; }
+
+.sheet-page-no {
+    position: absolute;
+    right: 13mm;
+    bottom: 13mm;
+    font-size: 8pt;
+    color: var(--paper-ink-faint);
+    letter-spacing: .08em;
+}
+
+/* --------------------------------------------------------------------------
+   打印
+   -------------------------------------------------------------------------- */
+@page {
+    size: A4 portrait;
+    margin: 0;
+}
+
+@media print {
+    /* 站点外壳全部隐藏，只留纸张 */
+    .navbar-app,
+    .navbar,
+    .footer,
+    footer,
+    .book-toolbar,
+    .book-tools-hint,
+    .book-empty,
+    .wechat-fab,
+    .wechat-modal,
+    .alert,
+    .no-print {
+        display: none !important;
+    }
+
+    /* 纸张之后的任何节点都不能再占位，否则浏览器会补出一张空白页 */
+    .book-sheet-stack > *,
+    .book-sheet-stack ~ * {
+        break-after: auto !important;
+        page-break-after: auto !important;
+    }
+
+    /* 隐藏脚本与尾随空白：去掉 body 底部的余量，避免末尾多出一页 */
+    script,
+    noscript {
+        display: none !important;
+    }
+
+    html,
+    body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+    }
+
+    /* 去掉站点容器留白，避免纸张被挤到第二页 */
+    .shell,
+    .container,
+    .container-fluid,
+    .page-main,
+    main {
+        max-width: none !important;
+        width: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    .book-sheet-stack {
+        display: block !important;
+        gap: 0 !important;
+        padding: 0 !important;
+    }
+
+    .sheet {
+        width: 210mm !important;
+        height: 297mm !important;
+        min-height: 297mm !important;
+        margin: 0 !important;
+        padding: 16mm 18mm !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        overflow: hidden;
+        break-after: page;
+        page-break-after: always;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .sheet:last-child {
+        break-after: auto;
+        page-break-after: auto;
+    }
+
+    .sheet-dieji {
+        padding: 13mm 15mm !important;
+    }
+
+    .sheet-cover,
+    .sheet-modern {
+        padding: 16mm 18mm !important;
+    }
+
+    .sheet-person {
+        padding: 18mm 20mm !important;
+    }
+
+    .sheet-foot {
+        left: 20mm !important;
+        right: 20mm !important;
+        bottom: 9mm !important;
+    }
+
+    .sheet-page-no {
+        right: 11mm !important;
+        bottom: 11mm !important;
+    }
+
+    /* 打印时禁用一切动效与投影 */
+    * {
+        box-shadow: none !important;
+        text-shadow: none !important;
+        animation: none !important;
+        transition: none !important;
+    }
+
+    /* 末页之后不再产生新页：body/html 的高度按内容收敛 */
+    body,
+    html {
+        height: auto !important;
+        min-height: 0 !important;
+    }
+
+    .sheet:last-of-type {
+        break-after: auto !important;
+        page-break-after: auto !important;
+        margin-bottom: 0 !important;
+    }
+}
+
+/* 窄屏上纸张等比缩小，否则手机上只能看到一条边 */
+@media screen and (max-width: 880px) {
+    .book-sheet-stack {
+        gap: 1rem;
+        padding: 0 .25rem 2rem;
+    }
+
+    .sheet {
+        width: 100%;
+        min-height: auto;
+        height: auto;
+        padding: 8mm 5mm;
+        font-size: 9.5pt;
+    }
+
+    .sheet-dieji,
+    .sheet-cover,
+    .sheet-person {
+        height: auto;
+        min-height: auto;
+    }
+
+    .sheet-frame,
+    .corner { display: none; }
+
+    .toc-list { grid-template-columns: repeat(2, 1fr); }
+
+    .sheet-foot,
+    .sheet-page-no {
+        position: static;
+        margin-top: 4mm;
+    }
+
+    .sheet-foot { display: flex; }
+}

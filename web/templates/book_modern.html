@@ -1,0 +1,200 @@
+{# 现代族谱书：封面 -> 目录 -> 每位族人一页 #}
+<div class="book-sheet-stack">
+
+    {# ---------------- 封面 ---------------- #}
+    <section class="sheet sheet-cover">
+        <div class="sheet-frame sheet-frame-outer"></div>
+        <div class="sheet-frame sheet-frame-inner"></div>
+        <div class="corner corner-tl"></div>
+        <div class="corner corner-tr"></div>
+        <div class="corner corner-bl"></div>
+        <div class="corner corner-br"></div>
+
+        <div class="cover-badge">
+            <div class="cover-badge-inner">
+                <span class="cover-badge-char">谱</span>
+            </div>
+        </div>
+
+        <div class="cover-title-block">
+            <h1 class="cover-family">{{ tree['name'] }}</h1>
+            <p class="cover-kind">族谱</p>
+            <div class="cover-ornament">
+                <span class="cover-ornament-line"></span>
+                <span class="cover-ornament-dots">◆ ◆ ◆</span>
+                <span class="cover-ornament-line cover-ornament-line-right"></span>
+            </div>
+            <div class="cover-tag">
+                {% if volume_no and volumes|length > 1 %}
+                第 {{ volume_no }} 册 · 第 {{ volume_range }} 代
+                {% else %}
+                全 {{ stats.generations }} 代
+                {% endif %}
+            </div>
+        </div>
+
+        {% if tree['description'] %}
+        <div class="cover-motto">
+            <p>{{ tree['description'] }}</p>
+        </div>
+        {% endif %}
+
+        <div class="cover-footer">
+            <p class="cover-count">
+                共录 <strong>{{ book_members|length }}</strong> 名族人
+            </p>
+            <p class="cover-sub">
+                {{ tree['surname'] ~ '氏' if tree['surname'] else '本族' }}世系 ·
+                自第 1 代至第 {{ stats.generations }} 代
+            </p>
+            <p class="cover-date">{{ today }}</p>
+        </div>
+    </section>
+
+    {# ---------------- 目录 ---------------- #}
+    <section class="sheet sheet-modern">
+        <header class="modern-head">
+            <h1 class="modern-title">{{ tree['name'] }}</h1>
+            <p class="modern-subtitle">目 录</p>
+        </header>
+
+        <div class="toc">
+            {% for group in generations %}
+            <div class="toc-group">
+                <div class="toc-gen">第 {{ to_cn(group.generation) }} 代
+                    <span class="toc-gen-count">{{ group.members|length }} 人</span>
+                </div>
+                <ul class="toc-list">
+                    {% for m in group.members %}
+                    <li class="toc-item">
+                        <span class="toc-name">{{ m['name'] }}</span>
+                        {% if m['generation_word'] %}
+                        <span class="toc-word">{{ m['generation_word'] }}</span>
+                        {% endif %}
+                        {% if m['is_deceased'] %}<span class="toc-dead">殁</span>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endfor %}
+        </div>
+
+        <footer class="sheet-foot">
+            <span class="sheet-foot-motto">{{ motto }}</span>
+            <span class="sheet-foot-count">{{ tree['name'] }} · 目录</span>
+        </footer>
+    </section>
+
+    {# ---------------- 每人一页 ---------------- #}
+    {% for m in book_members %}
+    {% set rel = relations_of[m['id']] %}
+    {% set page_no = loop.index %}
+    <section class="sheet sheet-person">
+        <div class="person-head">
+            <h1 class="person-name">
+                {{ m['name'] }}
+                {% if m['is_deceased'] %}<span class="person-dead">（故）</span>{% endif %}
+            </h1>
+            <p class="person-gen">
+                第 {{ to_cn(m['generation'] or 1) }} 代
+                {%- if m['generation_word'] %} · {{ m['generation_word'] }}字辈{% endif %}
+            </p>
+        </div>
+
+        <hr class="person-rule">
+
+        <table class="person-facts">
+            <tbody>
+                <tr>
+                    <th>性别</th>
+                    <td>{{ '男' if m['gender'] == 'male' else '女' }}</td>
+                    <th>生卒</th>
+                    <td>
+                        {%- if m['birth_date'] or m['death_date'] -%}
+                            {{ m['birth_date'] or '不详' }}{% if m['death_date'] %} ～ {{ m['death_date'] }}{% endif %}
+                        {%- else -%}不详{%- endif -%}
+                    </td>
+                </tr>
+                {% if m['birth_place'] or m['occupation'] %}
+                <tr>
+                    <th>籍贯</th>
+                    <td>{{ m['birth_place'] or '—' }}</td>
+                    <th>职业</th>
+                    <td>{{ m['occupation'] or '—' }}</td>
+                </tr>
+                {% endif %}
+                {% if m['surname'] or m['generation_word'] %}
+                <tr>
+                    <th>姓氏</th>
+                    <td>{{ m['surname'] or '—' }}</td>
+                    <th>字辈</th>
+                    <td>{{ m['generation_word'] or '—' }}</td>
+                </tr>
+                {% endif %}
+                {% if m['is_matrilocal'] or m['is_adopted_son'] %}
+                <tr>
+                    <th>备注</th>
+                    <td colspan="3">
+                        {%- if m['is_matrilocal'] %}入赘{% endif -%}
+                        {%- if m['is_matrilocal'] and m['is_adopted_son'] %} · {% endif -%}
+                        {%- if m['is_adopted_son'] %}招夫养子{% endif -%}
+                    </td>
+                </tr>
+                {% endif %}
+            </tbody>
+        </table>
+
+        {% if rel.father or rel.mother or rel.spouses or rel.children %}
+        <div class="person-section">
+            <h2 class="person-section-title">家族关系</h2>
+            <div class="person-section-rule"></div>
+            <dl class="person-rel">
+                {% if rel.father %}
+                <div class="person-rel-row">
+                    <dt>父亲</dt><dd>{{ rel.father['name'] }}</dd>
+                </div>
+                {% endif %}
+                {% if rel.mother %}
+                <div class="person-rel-row">
+                    <dt>母亲</dt><dd>{{ rel.mother['name'] }}</dd>
+                </div>
+                {% endif %}
+                {% if rel.spouses %}
+                <div class="person-rel-row">
+                    <dt>配偶</dt>
+                    <dd>{{ rel.spouses|map(attribute='name')|join('、') }}</dd>
+                </div>
+                {% endif %}
+                {% if rel.children %}
+                <div class="person-rel-row">
+                    <dt>子女</dt>
+                    <dd>{{ rel.children|map(attribute='name')|join('、') }}</dd>
+                </div>
+                {% endif %}
+            </dl>
+        </div>
+        {% endif %}
+
+        {% if m['biography'] %}
+        <div class="person-section">
+            <h2 class="person-section-title">生平简介</h2>
+            <div class="person-section-rule"></div>
+            <p class="person-prose">{{ m['biography'] }}</p>
+        </div>
+        {% endif %}
+
+        {% if m['remarkable_deeds'] %}
+        <div class="person-section">
+            <h2 class="person-section-title">突出事迹</h2>
+            <div class="person-section-rule"></div>
+            <p class="person-prose person-prose-deeds">{{ m['remarkable_deeds'] }}</p>
+        </div>
+        {% endif %}
+
+        <footer class="sheet-foot sheet-foot-person">
+            <span class="sheet-foot-motto">{{ tree['name'] }}</span>
+            <span class="sheet-foot-count">第 {{ to_cn(page_no) }} 页</span>
+        </footer>
+    </section>
+    {% endfor %}
+</div>

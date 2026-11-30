@@ -611,6 +611,131 @@ def export_json(tree_id):
                      download_name=urllib.parse.quote(filename))
 
 
+@app.route('/tree/<int:tree_id>/book')
+def tree_book(tree_id):
+    """成册预览：传统牒记式 / 现代族谱书，可直接打印成 PDF。"""
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    style = request.args.get('style', 'modern')
+    if style not in ('modern', 'traditional'):
+        style = 'modern'
+
+    volume_no = request.args.get('volume', type=int)
+    ctx = _book_context(tree, style, volume_no)
+    # 记录成册导出的样式与册号，便于看出大家爱用哪种版式
+    # amount 记「本次实际排进册里的人」，分册时按该册内容算。
+    # 牒记式里一个人可能既在某户的「子」行、又自己成户，所以要按 id 去重，
+    # 否则统计人数会明显偏大。
+    if style == 'traditional':
+        people = set()
+        for u in (ctx['volume_units'] or ctx['units']):
+            people.add(u['head']['id'])
+            people.update(s['member']['id'] for s in u['spouses'])
+            people.update(c['id'] for c in u['children'])
+        book_people = len(people)
+    else:
+        book_people = len(ctx['book_members'])
+    stats_mod.track(request, 'export_book',
+                    username=g.user['username'] if g.user else None,
+                    tree_id=tree['id'], tree_name=tree['name'],
+                    detail='{}{}'.format(
+                        '传统牒记式' if style == 'traditional' else '现代版',
+                        ' 第{}册'.format(volume_no) if volume_no else ''),
+                    amount=book_people)
+    return render_template('book.html', tree=tree, style=style,
+                           volume_no=volume_no, **ctx)
+
+
+@app.route('/tree/<int:tree_id>/book.html')
+def tree_book_export(tree_id):
+    """下载可独立打开的成册 HTML（CSS 内联），浏览器里 Ctrl+P 存 PDF。"""
+    tree = _tree_or_404(tree_id)
+    _require_view(tree)
+    style = request.args.get('style', 'modern')
+    if style not in ('modern', 'traditional'):
+        style = 'modern'
+    volume_no = request.args.get('volume', type=int)
+    ctx = _book_context(tree, style, volume_no)
+
+    body = render_template(
+        'book_traditional.html' if style == 'traditional'
+        else 'book_modern.html', tree=tree, **ctx)
+    html = render_template('book_standalone.html', tree=tree,
+                           sheet_html=body, style=style)
+    data = html.encode('utf-8')
+    suffix = '传统牒记式' if style == 'traditional' else '现代版'
+    if volume_no:
+        suffix += '第{}册'.format(volume_no)
+    filename = '{}-{}.html'.format(
+        tree['name'].replace('/', '_'), suffix)
+    return send_file(io.BytesIO(data),
+                     mimetype='text/html; charset=utf-8',
+                     as_attachment=True,
+                     download_name=urllib.parse.quote(filename))
+
+
+def _book_context(tree, style, volume_no=None):
+    """成册模板共用的上下文：分组、分册、页码与中文数字。"""
+    tree_id = tree['id']
+    stats = db.tree_statistics(tree_id)
+    generations = db.book_generation_groups(tree_id)
+    members = db.list_members(tree_id)
+    motto = '传承家族文化  弘扬优良家风'
+
+    if style == 'traditional':
+        units = db.book_family_units(tree_id, tree['surname'])
+        volumes = db.book_volumes(tree_id, 6)
+        volume_units = None
+        volume_range = None
+        if volume_no and 1 <= volume_no <= len(volumes):
+            volume_units = volumes[volume_no - 1]['units']
+            volume_range = '{}~{}'.format(
+                volumes[volume_no - 1]['start_gen'],
+                volumes[volume_no - 1]['end_gen'])
+        return {
+            'units': units,
+            'volumes': volumes,
+            'volume_units': volume_units or [],
+            'volume_range': volume_range,
+            'generations': generations,
+            'book_members': members,
+            'relations_of': db.book_member_relations(tree_id),
+            'stats': stats,
+            'motto': motto,
+            'today': time.strftime('%Y-%m-%d'),
+            'to_cn': db.to_chinese_num,
+        }
+
+    # 现代版支持按代数分册
+    book_members = members
+    volumes = []
+    for group in generations:
+        volumes.append({
+            'index': len(volumes) + 1,
+            'start_gen': group['generation'],
+            'end_gen': group['generation'],
+            'units': group['members'],
+        })
+    volume_range = None
+    if volume_no and 1 <= volume_no <= len(generations):
+        group = generations[volume_no - 1]
+        book_members = group['members']
+        volume_range = str(group['generation'])
+    return {
+        'units': [],
+        'volumes': volumes,
+        'volume_units': [],
+        'volume_range': volume_range,
+        'generations': generations,
+        'book_members': book_members,
+        'relations_of': db.book_member_relations(tree_id),
+        'stats': stats,
+        'motto': motto,
+        'today': time.strftime('%Y-%m-%d'),
+        'to_cn': db.to_chinese_num,
+    }
+
+
 @app.route('/templates/member-import.csv')
 def download_import_template():
     """下载与桌面版一致的导入模板。"""
@@ -886,6 +1011,7 @@ EVENT_LABELS = {
     'add_member': '新增成员',
     'add_relation': '新增关系',
     'delete_member': '删除成员',
+    'export_book': '成册导出',
 }
 
 
