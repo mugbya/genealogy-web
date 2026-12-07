@@ -810,6 +810,31 @@ def _arch_label(platform, arch):
     return _ARCH_LABELS.get((platform, arch), '')
 
 
+def _arch_short(platform, arch):
+    """下载卡片上的短标签；同平台只有一种架构时留空，避免噪音。"""
+    if arch == 'arm64':
+        return 'Apple Silicon' if platform == 'macos' else 'ARM'
+    if arch == 'x64':
+        return 'Intel' if platform == 'macos' else '64 位'
+    return ''
+
+
+# 安装方式的人话描述：用户不该靠猜扩展名
+_FORMAT_LABELS = {
+    'installer': ('安装包', '双击安装'),
+    'dmg': ('磁盘映像', '拖进「应用程序」'),
+    'pkg': ('安装包', '双击安装'),
+    'appimage': ('免安装', 'chmod +x 后直接运行'),
+    'deb': ('deb 包', 'dpkg -i 安装'),
+    'rpm': ('rpm 包', 'rpm -i 安装'),
+    'tarball': ('压缩包', '解压后运行'),
+}
+
+
+def _format_label(family):
+    return _FORMAT_LABELS.get(family, ('安装包', ''))
+
+
 def _local_download_items():
     try:
         names = sorted(os.listdir(config.DOWNLOADS_DIR))
@@ -825,10 +850,17 @@ def _local_download_items():
         except OSError:
             continue
         platform = _platform_of(name)
+        arch = _arch_of(name)
+        family = _format_family(name)
         items.append({
             'name': name,
             'platform': platform,
-            'arch_label': _arch_label(platform, _arch_of(name)),
+            'arch': arch,
+            'family': family,
+            'arch_label': _arch_label(platform, arch),
+            'arch_short': _arch_short(platform, arch),
+            'format_label': _format_label(family)[0],
+            'format_hint': _format_label(family)[1],
             'size': _human_size(st.st_size),
             'date': time.strftime('%Y-%m-%d', time.localtime(st.st_mtime)),
             'sort_ts': st.st_mtime,
@@ -873,10 +905,17 @@ def _cos_download_items():
             except ValueError:
                 sort_ts = 0.0
             platform = _platform_of(key)
+            arch = _arch_of(key)
+            family = _format_family(key)
             items.append({
                 'name': base_name,
                 'platform': platform,
-                'arch_label': _arch_label(platform, _arch_of(key)),
+                'arch': arch,
+                'family': family,
+                'arch_label': _arch_label(platform, arch),
+                'arch_short': _arch_short(platform, arch),
+                'format_label': _format_label(family)[0],
+                'format_hint': _format_label(family)[1],
                 'size': _human_size(int(content.findtext(ns + 'Size') or 0)),
                 'date': modified[:10],
                 'sort_ts': sort_ts,
@@ -938,20 +977,94 @@ def _list_download_groups():
         if not files:
             continue
         name, icon = _DOWNLOAD_GROUP_META[key]
-        groups.append({'name': name, 'icon': icon, 'files': files})
+        groups.append({
+            'key': key,
+            'name': name,
+            'icon': icon,
+            'files': files,
+            'primary': _primary_file(files),
+            'arch_count': len({f['arch'] for f in files if f['arch']}),
+            'latest': max((f['date'] for f in files), default=''),
+        })
     others = [it for it in items if it['platform'] == 'other']
     if others:
-        groups.append({'name': '其他', 'icon': 'bi-file-earmark-zip',
-                       'files': others})
+        groups.append({
+            'key': 'other',
+            'name': '其他',
+            'icon': 'bi-file-earmark-zip',
+            'files': others,
+            'primary': others[0],
+            'arch_count': 0,
+            'latest': max((f['date'] for f in others), default=''),
+        })
     return groups
+
+
+def _primary_file(files):
+    """平台内推荐哪个包：优先原生安装包，其次架构默认值（mac 偏 arm64）。"""
+    def score(f):
+        family_rank = {'installer': 0, 'dmg': 1, 'pkg': 2, 'deb': 3,
+                       'appimage': 4, 'rpm': 5, 'tarball': 6}
+        arch_rank = {'arm64': 0, 'x64': 1}
+        return (family_rank.get(f['family'], 9),
+                arch_rank.get(f['arch'], 2),
+                -f['sort_ts'])
+    return sorted(files, key=score)[0]
 
 
 @app.route('/download')
 def download_page():
+    groups = _list_download_groups()
     return render_template('download.html',
-                           groups=_list_download_groups(),
+                           groups=groups,
                            github=_github_release(),
-                           version=_latest_version())
+                           version=_latest_version(),
+                           detected=_detect_platform(groups),
+                           total_files=sum(len(g['files']) for g in groups))
+
+
+_UA_PLATFORM_HINTS = (
+    ('windows', ('windows',)),
+    ('macos', ('macintosh', 'mac os x', 'macos')),
+    ('linux', ('linux', 'x11')),
+)
+# iPad 的 UA 里带 "like Mac OS X"，必须先排掉，否则会推一个装不上的 dmg
+_UA_MOBILE_HINTS = ('iphone', 'ipad', 'ipod', 'android', 'mobile')
+
+
+def _detect_platform(groups):
+    """按 UA 猜平台并给出首推包。
+
+    只是首屏的默认值：JS 会用 navigator.userAgentData 再校正一次架构
+    （UA 字符串里的架构在 Apple Silicon 上常常仍写 Intel）。
+    手机/平板没有对应安装包，返回 mobile 分支，页面改推网页版。
+    猜不出或该平台没有包时返回 None，页面就不强调主按钮。
+    """
+    ua = (request.user_agent.string or '').lower()
+    if not ua:
+        return None
+    if any(n in ua for n in _UA_MOBILE_HINTS):
+        return {'platform': 'mobile', 'name': '手机 / 平板', 'file': None,
+                'icon': 'bi-phone', 'label': ''}
+    guess = None
+    for platform, needles in _UA_PLATFORM_HINTS:
+        if any(n in ua for n in needles):
+            guess = platform
+            break
+    if guess is None:
+        return None
+    for g in groups:
+        if g['key'] == guess:
+            f = g['primary']
+            return {
+                'platform': guess,
+                'name': g['name'],
+                'icon': g['icon'],
+                'file': f,
+                'label': ' / '.join(
+                    x for x in (f['arch_short'], f['format_label']) if x),
+            }
+    return None
 
 
 def _latest_version():

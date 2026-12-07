@@ -83,6 +83,11 @@ deploy/              gunicorn、systemd、nginx 配置
 所以 macOS 的 dmg、Linux 的 AppImage 与 deb 会各自保留，不会互相顶掉。
 Tauri 自动更新用的 `.nsis.zip` / `.msi.zip` / `.app.tar.gz` 不会列出。
 
+页面按「先替用户选好，再让他改」组织：首屏一个大按钮，服务端按 UA 猜出系统
+（手机/平板没有对应安装包，改推网页版），JS 再用 `navigator.userAgentData`
+校正 Apple Silicon 这类 UA 字符串看不出的架构差异；猜错点「不是这个系统？」
+就落到按系统分组的三栏。要精确文件名的话，底部「全部安装包」折叠区列出原始清单。
+
 ## 族谱数据模型
 
 ```

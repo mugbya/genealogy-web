@@ -3,134 +3,326 @@
 
 {% block content %}
 <div class="page-main download-page">
-    <div class="hero text-center mb-4">
-        <h1 class="hero-title" style="font-size:clamp(1.6rem,3vw,2.4rem)">
-            <span class="seal" style="font-size:.62em">谱</span>下载桌面版
-        </h1>
-        <p class="hero-sub">
-            桌面版数据存在你自己的电脑里，可局域网多设备访问，无需联网
-        </p>
-        {% if github %}
-        <p class="mt-2">
-            <a class="btn btn-outline-secondary btn-sm" href="{{ github.url }}"
-               target="_blank" rel="noopener">
-                <i class="bi bi-github"></i>
-                也可从 GitHub Releases 下载{% if github.tag %}（最新 {{ github.tag }}）{% endif %}
-            </a>
-        </p>
-        {% endif %}
-    </div>
 
-    {% if groups %}
-        {% for g in groups %}
-        <div class="panel dl-group">
-            <div class="panel-head dl-group-head">
-                <span><i class="bi {{ g.icon }}"></i> {{ g.name }}</span>
-                <span class="text-muted small">{{ g['files']|length }} 个安装包</span>
-            </div>
-            <div>
-                {% for f in g['files'] %}
-                <a class="dl-item" href="{{ f['url'] }}">
-                    <span class="dl-icon"><i class="bi bi-file-earmark-arrow-down"></i></span>
-                    <span class="dl-meta">
-                        <span class="dl-name">{{ f['name'] }}
-                            {% if f['arch_label'] %}<span class="dl-arch">{{ f['arch_label'] }}</span>{% endif %}
+    {# ===== 首屏：先替用户选好，再让他改 ===== #}
+    <section class="dl-hero">
+        <div class="dl-hero-inner">
+            <div class="dl-hero-text">
+                <span class="dl-hero-eyebrow">桌面版 · 数据存在你自己电脑里</span>
+                <h1 class="dl-hero-title">把族谱收进自己的电脑</h1>
+                <p class="dl-hero-sub">
+                    不联网也能查、能改；同一个局域网里，手机和平板的浏览器也能打开看。
+                    安装包自带运行环境，装完即用。
+                </p>
+
+                {% if detected and detected.platform == 'mobile' %}
+                <div class="dl-primary">
+                    <a class="dl-primary-btn" href="{{ url_for('index') }}">
+                        <i class="bi bi-phone"></i>
+                        <span class="dl-primary-body">
+                            <span class="dl-primary-label">手机上直接用网页版</span>
+                            <span class="dl-primary-meta">桌面版是电脑程序，装不到手机上</span>
                         </span>
-                        <small class="text-muted">大小：{{ f['size'] }} · 更新于 {{ f['date'] }}</small>
-                    </span>
-                    <span class="btn btn-brand btn-sm"><i class="bi bi-download"></i> 下载</span>
+                        <i class="bi bi-arrow-right dl-primary-icon"></i>
+                    </a>
+                    <div class="dl-primary-alt">
+                        <span>在电脑上打开这一页，才能下载安装包</span>
+                    </div>
+                </div>
+                {% elif detected %}
+                <div class="dl-primary">
+                    <a class="dl-primary-btn" id="dlPrimaryBtn"
+                       href="{{ detected.file['url'] }}"
+                       data-platform="{{ detected.platform }}">
+                        <i class="bi {{ detected.icon }}"></i>
+                        <span class="dl-primary-body">
+                            <span class="dl-primary-label">为 {{ detected.name }} 下载</span>
+                            <span class="dl-primary-meta" id="dlPrimaryMeta">
+                                {{ detected.file['size'] }} · {{ detected.label }}
+                            </span>
+                        </span>
+                        <i class="bi bi-download dl-primary-icon"></i>
+                    </a>
+                    <div class="dl-primary-alt">
+                        <span id="dlPrimaryPicked">{{ detected.name }} · {{ detected.label }}</span>
+                        <button type="button" class="dl-link-btn" id="dlPrimaryToggle">
+                            不是这个系统？
+                        </button>
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="dl-hero-actions">
+                    <a class="dl-ghost-btn" href="#" id="dlAllBtn">
+                        <i class="bi bi-grid-3x3-gap"></i> 查看全部 {{ total_files }} 个安装包
+                    </a>
+                    {% if github %}
+                    <a class="dl-ghost-btn" href="{{ github.url }}" target="_blank" rel="noopener">
+                        <i class="bi bi-github"></i> GitHub Releases
+                        {%- if github.tag %} <span class="dl-ghost-tag">{{ github.tag }}</span>{% endif %}
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="dl-hero-art" aria-hidden="true">
+                <div class="dl-art-card">
+                    <div class="dl-art-head">
+                        <span class="dl-art-seal">谱</span>
+                        <span class="dl-art-name">贾氏家族</span>
+                    </div>
+                    <div class="dl-art-rows">
+                        <span class="dl-art-chip">本地 SQLite</span>
+                        <span class="dl-art-chip">离线可用</span>
+                        <span class="dl-art-chip">局域网共享</span>
+                        <span class="dl-art-chip">CSV 互通</span>
+                        <span class="dl-art-chip">成册打印</span>
+                    </div>
+                    <div class="dl-art-foot">装在自己电脑里 · 谁也不用上传</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {# ===== 按系统一行一个：首屏的「不是我」落到这里 ===== #}
+    {% if groups %}
+    <section class="dl-platforms" id="dlPlatforms">
+        <div class="dl-section-head">
+            <h2 class="dl-section-title">按系统选择</h2>
+            <p class="dl-section-sub">同一份数据，三个系统各一个安装包；装法不同的版本折叠在下面。</p>
+        </div>
+        <div class="dl-platform-list">
+            {% for g in groups %}
+            {% set is_current = detected and detected.platform == g.key %}
+            <article class="dl-platform{% if is_current %} is-current{% endif %}"
+                     data-platform="{{ g.key }}">
+                <span class="dl-platform-icon"><i class="bi {{ g.icon }}"></i></span>
+
+                <div class="dl-platform-info">
+                    <div class="dl-platform-line">
+                        <span class="dl-platform-name">{{ g.name }}</span>
+                        {% if is_current %}<span class="dl-here-tag">你的系统</span>{% endif %}
+                        {% if g.arch_count > 1 %}<span class="dl-plat-tag">{{ g.arch_count }} 种架构</span>{% endif %}
+                    </div>
+                    <div class="dl-platform-meta">
+                        <strong>{{ g.primary['arch_short'] or '通用' }}</strong>
+                        <span class="dl-sep">·</span>
+                        <span>{{ g.primary['format_label'] }}</span>
+                        {% if g.primary['format_hint'] %}
+                        <span class="dl-sep">·</span>
+                        <span class="dl-platform-hint">{{ g.primary['format_hint'] }}</span>
+                        {% endif %}
+                        <span class="dl-sep">·</span>
+                        <span>更新于 {{ g.latest }}</span>
+                    </div>
+
+                    {% if g.files|length > 1 %}
+                    <details class="dl-more">
+                        <summary>还有 {{ g.files|length - 1 }} 个其他版本</summary>
+                        <ul class="dl-filelist">
+                            {% for f in g['files'] %}
+                            {% if f['name'] != g.primary['name'] %}
+                            <li>
+                                <a class="dl-file" href="{{ f['url'] }}">
+                                    <span class="dl-file-name">
+                                        {{ f['arch_short'] or '通用' }} · {{ f['format_label'] }}
+                                    </span>
+                                    <span class="dl-file-meta">{{ f['size'] }} · {{ f['date'] }}</span>
+                                </a>
+                            </li>
+                            {% endif %}
+                            {% endfor %}
+                        </ul>
+                    </details>
+                    {% endif %}
+                </div>
+
+                <div class="dl-platform-action">
+                    <a class="dl-get-btn" href="{{ g.primary['url'] }}"
+                       aria-label="下载 {{ g.name }} 版">
+                        <i class="bi bi-download"></i>
+                        <span>下载</span>
+                        <span class="dl-get-size">{{ g.primary['size'] }}</span>
+                    </a>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+
+    {# ===== 完整清单：给要精确文件名的人 ===== #}
+    <section class="dl-all" id="dlAll">
+        <details class="dl-all-details">
+            <summary>
+                <span>全部安装包</span>
+                <small>{{ total_files }} 个文件 · 含文件名与大小</small>
+            </summary>
+            {% for g in groups %}
+            <div class="dl-all-group">
+                <div class="dl-all-group-title">
+                    <i class="bi {{ g.icon }}"></i> {{ g.name }}
+                </div>
+                {% for f in g['files'] %}
+                <a class="dl-all-row" href="{{ f['url'] }}">
+                    <code class="dl-all-name">{{ f['name'] }}</code>
+                    <span class="dl-all-meta">{{ f['size'] }} · {{ f['date'] }}</span>
+                    <span class="dl-all-dl"><i class="bi bi-download"></i></span>
                 </a>
                 {% endfor %}
             </div>
-        </div>
-        {% endfor %}
+            {% endfor %}
+        </details>
+    </section>
     {% else %}
-        <div class="panel">
-            <div class="card-body text-center py-5">
-                <i class="bi bi-inbox dl-empty-icon"></i>
-                <p class="mb-1 mt-2">暂无可供下载的安装包</p>
-                <small class="text-muted">
-                    安装包发布后会在这里提供下载，请稍后再来；
-                    也可以先 <a href="{{ url_for('index') }}">在线体验族谱功能</a>
-                </small>
-            </div>
+    <section class="dl-empty">
+        <i class="bi bi-inbox"></i>
+        <h2>安装包还在路上</h2>
+        <p>发布后会立刻出现在这里。等不及可以先在网页版把族谱建起来，
+           将来导出 CSV 直接导入桌面版——两边的表格是同一套。</p>
+        <div class="dl-empty-actions">
+            <a class="btn btn-brand" href="{{ url_for('index') }}">
+                <i class="bi bi-diagram-3"></i> 在线体验
+            </a>
+            {% if current_user %}
+            <a class="btn btn-outline-brand" href="{{ url_for('my_trees_page') }}">
+                <i class="bi bi-collection"></i> 我的族谱
+            </a>
+            {% else %}
+            <a class="btn btn-outline-brand" href="{{ url_for('register_page') }}">
+                <i class="bi bi-person-plus"></i> 免费注册
+            </a>
+            {% endif %}
         </div>
+    </section>
     {% endif %}
 
-    <!-- 安装说明 -->
-    <div class="row g-3 mt-4">
-        <div class="col-md-4">
-            <div class="panel p-3 h-100">
-                <div class="fw-semibold mb-1"><i class="bi bi-windows text-primary"></i> Windows</div>
-                <p class="small text-muted mb-0">
-                    下载 .msi 安装包后双击安装。首次运行若提示“Windows 已保护你的电脑”，
-                    点「更多信息」→「仍要运行」。
-                </p>
+    {# ===== 首次打开会被系统拦一下，先讲清楚 ===== #}
+    <section class="dl-note">
+        <div class="dl-note-head">
+            <i class="bi bi-shield-exclamation"></i>
+            安装时如果被系统拦下
+        </div>
+        <p class="dl-note-body">
+            安装包没有购买商业签名证书，Windows 和 macOS 首次运行可能弹「未知开发者」。
+            这不是病毒提示，按下面两步放行即可；介意的话可以先用网页版。
+        </p>
+        <div class="dl-note-grid">
+            <div>
+                <span class="dl-note-os"><i class="bi bi-windows"></i> Windows</span>
+                双击 .msi → 出现「Windows 已保护你的电脑」→ 点「更多信息」→「仍要运行」。
+            </div>
+            <div>
+                <span class="dl-note-os"><i class="bi bi-apple"></i> macOS</span>
+                打开 dmg 拖进「应用程序」→ 首次启动被拦 → 系统设置 → 隐私与安全性 → 「仍要打开」。
+            </div>
+            <div>
+                <span class="dl-note-os"><i class="bi bi-ubuntu"></i> Linux</span>
+                AppImage 先 <code>chmod +x</code> 再运行；deb 用
+                <code>sudo dpkg -i</code>；缺少依赖时 <code>sudo apt -f install</code>。
             </div>
         </div>
-        <div class="col-md-4">
-            <div class="panel p-3 h-100">
-                <div class="fw-semibold mb-1"><i class="bi bi-apple"></i> macOS</div>
-                <p class="small text-muted mb-0">
-                    M 系列芯片选 arm64 包，Intel 机器选 x64 / universal 包。
-                    首次打开如被拦截，到「系统设置 → 隐私与安全性」点「仍要打开」。
-                </p>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="panel p-3 h-100">
-                <div class="fw-semibold mb-1"><i class="bi bi-ubuntu"></i> Linux</div>
-                <p class="small text-muted mb-0">
-                    .AppImage 下载后 <code>chmod +x</code> 直接运行；
-                    .deb 用 <code>sudo dpkg -i</code> 安装。
-                </p>
-            </div>
-        </div>
-    </div>
+    </section>
 
-    <!-- 桌面版 vs 网页版 -->
-    <div class="panel mt-4">
-        <div class="panel-head"><i class="bi bi-columns-gap"></i> 桌面版和网页版怎么选</div>
-        <div class="table-responsive">
-            <table class="table table-sm align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th style="width:12rem">能力</th>
-                        <th>桌面版</th>
-                        <th>网页版</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td>数据存放</td>
-                        <td><span class="badge text-bg-success">存在自己电脑</span>，不上云</td>
-                        <td>存在本站服务器</td>
-                    </tr>
-                    <tr>
-                        <td>使用场景</td>
-                        <td>长期维护真实家族谱；局域网内手机/平板浏览器也能访问</td>
-                        <td>快速体验、临时演示、跨设备随时查看</td>
-                    </tr>
-                    <tr>
-                        <td>账号体系</td>
-                        <td>自己设管理员，数据不外泄</td>
-                        <td>注册即可用，公共谱只读</td>
-                    </tr>
-                    <tr>
-                        <td>数据交换</td>
-                        <td colspan="2">
-                            两端都能导出 / 导入同一套 CSV 模板，族谱可自由搬家
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+    {# ===== 桌面版 / 网页版分工 ===== #}
+    <section class="dl-compare">
+        <div class="dl-section-head">
+            <h2 class="dl-section-title">桌面版和网页版，装哪个</h2>
+            <p class="dl-section-sub">不是二选一——两边数据能互相搬。</p>
         </div>
-    </div>
+        <div class="dl-compare-grid">
+            <div class="dl-compare-col dl-compare-col--pick">
+                <div class="dl-compare-tag">长期用，选这个</div>
+                <h3><i class="bi bi-hdd"></i> 桌面版</h3>
+                <ul>
+                    <li>族谱存在你自己电脑的 SQLite 里，不上传、不联网</li>
+                    <li>同一个 WiFi 下，手机和平板用浏览器就能看</li>
+                    <li>管理员由你自己设，没有第三方账号</li>
+                    <li>成册打印、导出 PNG、CSV 全在本地完成</li>
+                </ul>
+            </div>
+            <div class="dl-compare-col">
+                <div class="dl-compare-tag dl-compare-tag--soft">先试试，选这个</div>
+                <h3><i class="bi bi-globe2"></i> 网页版</h3>
+                <ul>
+                    <li>打开就能用，不用装任何东西</li>
+                    <li>换设备、换网络都能接着看</li>
+                    <li>公共族谱只读，注册后建自己的谱</li>
+                    <li>随时导出 CSV / JSON，搬去桌面版</li>
+                </ul>
+                <a class="dl-compare-link" href="{{ url_for('index') }}">
+                    先去网页版看看 <i class="bi bi-arrow-right"></i>
+                </a>
+            </div>
+        </div>
+        <div class="dl-compare-foot">
+            <i class="bi bi-arrow-left-right"></i>
+            两端使用同一套 CSV 表头，族谱可以在电脑和网页之间来回搬，不会锁死在某一端。
+            <a href="{{ url_for('download_import_template') }}">下载导入模板</a>
+        </div>
+    </section>
 
-    <div class="text-center mt-4">
-        <a class="btn btn-outline-brand" href="{{ url_for('download_import_template') }}">
-            <i class="bi bi-filetype-csv"></i> 下载导入模板（可先在网页版试用）
-        </a>
-    </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    // 一、把「不是这个系统？」变成滚到平台选择区并高亮
+    (function () {
+        var toggle = document.getElementById('dlPrimaryToggle');
+        var allBtn = document.getElementById('dlAllBtn');
+        var platforms = document.getElementById('dlPlatforms');
+        function scrollToPlatforms(e) {
+            if (!platforms) return;
+            e.preventDefault();
+            platforms.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            platforms.classList.add('is-flash');
+            setTimeout(function () { platforms.classList.remove('is-flash'); }, 1200);
+        }
+        if (toggle) toggle.addEventListener('click', scrollToPlatforms);
+        if (allBtn) allBtn.addEventListener('click', function (e) {
+            var all = document.getElementById('dlAll');
+            if (!all) return;
+            e.preventDefault();
+            all.querySelector('details').open = true;
+            all.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+    })();
+
+    // 二、用 UA-CH 校正架构：Apple Silicon 的 UA 字符串仍写 Intel，
+    //     只有 userAgentData 能区分。修正不了就保留服务端的判断。
+    (function () {
+        var btn = document.getElementById('dlPrimaryBtn');
+        var meta = document.getElementById('dlPrimaryMeta');
+        var picked = document.getElementById('dlPrimaryPicked');
+        if (!btn || !meta) return;
+        var platform = btn.dataset.platform;
+        var uaData = navigator.userAgentData;
+        if (!uaData || !uaData.getHighEntropyValues) return;
+        uaData.getHighEntropyValues(['architecture', 'bitness'])
+            .then(function (v) {
+                var isArm = v.architecture === 'arm';
+                // 页面上该平台的候选链接：优先同架构的安装包
+                var target = document.querySelector(
+                    '.dl-platform[data-platform="' + platform + '"] .dl-get-btn');
+                if (!target) return;
+                var wantArm = isArm;
+                var href = target.getAttribute('href') || '';
+                var looksArm = /arm64|aarch64/i.test(href);
+                if (wantArm !== looksArm && isArm) {
+                    // 需要 ARM 包但主推的不是 → 去展开列表找一条 ARM 链接
+                    var list = document.querySelectorAll(
+                        '.dl-platform[data-platform="' + platform + '"] .dl-file');
+                    for (var i = 0; i < list.length; i++) {
+                        if (/arm64|aarch64/i.test(list[i].getAttribute('href') || '')) {
+                            btn.href = list[i].href;
+                            var label = list[i].querySelector('.dl-file-name');
+                            if (label && picked) picked.textContent = label.textContent.trim();
+                            return;
+                        }
+                    }
+                }
+            })
+            .catch(function () { /* 静默失败，保留服务端判断 */ });
+    })();
+</script>
 {% endblock %}
