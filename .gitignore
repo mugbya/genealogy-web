@@ -24,3 +24,6 @@ venv/
 
 # 保留目录占位
 !data/downloads/.gitkeep
+
+.zcode/
+data/genealogy.db*

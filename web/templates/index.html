@@ -94,6 +94,26 @@
                         <span class="stat-pill">男 {{ public_stats.male }} · 女 {{ public_stats.female }}</span>
                     </div>
                     {% endif %}
+                    {% if featured_members %}
+                    <div class="tree-featured">
+                        <div class="tree-featured-head">
+                            <span><i class="bi bi-people"></i> 谱中人物</span>
+                            <span class="tree-featured-hint">点开看完整族谱 <i class="bi bi-arrow-right"></i></span>
+                        </div>
+                        <div class="tree-featured-list">
+                            {% for m in featured_members %}
+                            <div class="tree-featured-person">
+                                <span class="tree-featured-seal">{{ m.name[:1] }}</span>
+                                <span class="tree-featured-copy">
+                                    <span class="tree-featured-name">{{ m.name }}</span>
+                                    <span class="tree-featured-role">{{ m.occupation or '贾府成员' }} · {{ m.generation or '?' }}世</span>
+                                    <span class="tree-featured-bio">{{ m.biography }}</span>
+                                </span>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
                 </a>
             </div>
             <div class="col-lg-5">
@@ -101,6 +121,33 @@
                     <div class="text-muted small mb-2">这是给大家看的示范谱，任何人都能浏览，但只有管理员能改数据。</div>
                     <img src="{{ url_for('static', filename='images/tree-view.png') }}"
                          alt="族谱树示例" class="img-fluid rounded-3 border mb-3" loading="lazy">
+                    {% if public_stats %}
+                    <div class="home-tree-overview">
+                        <div class="home-tree-overview-head">
+                            <span><i class="bi bi-bar-chart-line"></i> 家族概览</span>
+                            <span>{{ public_stats.generations }} 代 · {{ public_stats.total }} 人</span>
+                        </div>
+                        <div class="home-life-row">
+                            <span><i class="bi bi-circle-fill home-life-dot home-life-dot--living"></i>在世 <strong>{{ public_stats.living }}</strong></span>
+                            <span><i class="bi bi-circle-fill home-life-dot home-life-dot--deceased"></i>已故 <strong>{{ public_stats.deceased }}</strong></span>
+                        </div>
+                        <div class="home-life-bar" role="img" aria-label="在世 {{ public_stats.living }} 人，已故 {{ public_stats.deceased }} 人">
+                            <span class="home-life-bar-living" style="width: {{ (public_stats.living * 100 / public_stats.total)|round(1) if public_stats.total else 0 }}%"></span>
+                            <span class="home-life-bar-deceased" style="width: {{ (public_stats.deceased * 100 / public_stats.total)|round(1) if public_stats.total else 0 }}%"></span>
+                        </div>
+                        {% if generation_counts %}
+                        <div class="home-generation-list" aria-label="各代成员人数">
+                            {% for item in generation_counts %}
+                            <div class="home-generation-item">
+                                <span class="home-generation-label">{{ item.generation }}世</span>
+                                <span class="home-generation-track"><span style="width: {{ item.percent }}%"></span></span>
+                                <strong>{{ item.count }}</strong>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% endif %}
                     <div class="mt-auto">
                         <a class="btn btn-brand w-100"
                            href="{{ url_for('tree_book', tree_id=public_tree['id']) }}">

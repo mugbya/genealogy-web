@@ -252,8 +252,36 @@ def index():
     public_tree = g.public_tree
     public_stats = (db.tree_statistics(public_tree['id'])
                     if public_tree else None)
+    featured_members = []
+    generation_counts = []
+    if public_tree:
+        members = db.list_members(public_tree['id'])
+        members_by_name = {m['name']: m for m in members}
+        counts = {}
+        for member in members:
+            generation = member['generation'] or 0
+            if generation:
+                counts[generation] = counts.get(generation, 0) + 1
+        max_count = max(counts.values(), default=1)
+        generation_counts = [
+            {'generation': generation, 'count': count,
+             'percent': round(count * 100 / max_count)}
+            for generation, count in sorted(counts.items())
+        ]
+        for name in ('贾宝玉', '林黛玉', '薛宝钗', '王熙凤', '贾探春'):
+            member = members_by_name.get(name)
+            if not member:
+                continue
+            featured_members.append({
+                'name': member['name'],
+                'generation': member['generation'],
+                'occupation': member['occupation'],
+                'biography': member['biography'] or member['remarkable_deeds'] or '',
+            })
     return render_template('index.html', my_trees=my_trees,
-                           public_stats=public_stats)
+                           public_stats=public_stats,
+                           featured_members=featured_members,
+                           generation_counts=generation_counts)
 
 
 @app.route('/register', methods=['GET', 'POST'])
