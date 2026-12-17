@@ -68,7 +68,7 @@ deploy/              gunicorn、systemd、nginx 配置
   其中「建谱用户」按**账号**去重（不是按访客 cookie），与「累计建成族谱」口径一致。
 
 反向代理部署时务必透传 `X-Real-IP` / `X-Forwarded-For`，否则所有访客都会显示成
-`127.0.0.1`（见 `deploy/nginx.conf`）。
+`127.0.0.1`（见 `deploy/zupu.conf`）。
 
 ## 下载页的三个渠道
 
@@ -165,9 +165,10 @@ sudo systemctl enable --now zupu
 sudo systemctl status zupu
 journalctl -u zupu -f
 
-# 5. nginx + HTTPS
-sudo cp deploy/nginx.conf /etc/nginx/sites-available/zupu
-sudo ln -s /etc/nginx/sites-available/zupu /etc/nginx/sites-enabled/
+# 5. nginx + HTTPS（zupu.conf 里 HTTP 与 HTTPS 都在同一份文件）
+# CentOS / RHEL / 阿里云 Linux：
+sudo cp deploy/zupu.conf /etc/nginx/conf.d/zupu.conf
+# Debian / Ubuntu 则放到 sites-available/zupu.conf 并软链到 sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d zupu.mugbya.com
 ```

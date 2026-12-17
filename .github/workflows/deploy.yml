@@ -33,7 +33,7 @@
 #   GITHUB_REPO_URL       GitHub Releases 备用下载源（可选）
 #
 # 前端静态资源（web/static）随代码一起部署、由 Flask 同端口提供；
-# nginx 只做反代（+可选静态加速），模板见 deploy/nginx.conf。
+# nginx 只做反代（+可选静态加速），模板见 deploy/zupu.conf。
 
 name: Deploy
 

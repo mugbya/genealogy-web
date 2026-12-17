@@ -94,19 +94,26 @@ if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command 
     NGINX_DOMAIN="${NGINX_SERVER_NAME%% *}"
     CERT_LIVE="/etc/letsencrypt/live/$NGINX_DOMAIN"
 
-    # 生成并安装配置文件：HTTP server 块 +（证书存在时）HTTPS server 块
+    # 生成并安装配置文件：部署目录下的 deploy/zupu.conf 一份模板，
+    # HTTP + HTTPS 都在里面；证书缺失时裁掉 HTTPS 段（否则 nginx -t 会失败）
     render_and_install() {
-        local tmp
+        local tmp raw
         tmp="$(mktemp)"
+        raw="$tmp.raw"
         sed -E -e "s|^[[:space:]]*server_name[[:space:]].*;|    server_name $NGINX_SERVER_NAME;|" \
             -e "s|127.0.0.1:8099|127.0.0.1:$APP_PORT|" \
             -e "s|/opt/genealogy-web/web/static|$DEPLOY_PATH/web/static|" \
-            deploy/nginx.conf > "$tmp"
+            -e "s|/etc/letsencrypt/live/zupu.mugbya.com|/etc/letsencrypt/live/$NGINX_DOMAIN|g" \
+            deploy/zupu.conf > "$raw"
         if [ -f "$CERT_LIVE/fullchain.pem" ] && [ -f "$CERT_LIVE/privkey.pem" ]; then
-            sed -E -e "s|^[[:space:]]*server_name[[:space:]].*;|    server_name $NGINX_SERVER_NAME;|" \
-                -e "s|/etc/letsencrypt/live/zupu.mugbya.com|/etc/letsencrypt/live/$NGINX_DOMAIN|g" \
-                -e "s|/opt/genealogy-web/web/static|$DEPLOY_PATH/web/static|" \
-                deploy/nginx-ssl.conf >> "$tmp"
+            mv "$raw" "$tmp"
+        else
+            awk '
+                /^# BEGIN HTTPS$/ { skip = 1 }
+                /^# END HTTPS$/   { skip = 0; next }
+                !skip
+            ' "$raw" > "$tmp"
+            rm -f "$raw"
         fi
         if [ -d /etc/nginx/sites-enabled ]; then
             # Debian/Ubuntu
