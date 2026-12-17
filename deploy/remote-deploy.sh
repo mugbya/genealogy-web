@@ -88,7 +88,91 @@ $SUDO systemctl enable "$SERVICE_NAME.service" > /dev/null
 echo "==> 重启服务 $SERVICE_NAME"
 $SUDO systemctl restart "$SERVICE_NAME.service"
 
-# 5. 健康检查（首次启动要建库/导种子/加载 ip2region，多等一会；用 python 探测，服务器无需装 curl）
+# 5. nginx 反向代理 + HTTPS（从仓库模板生成：替换 server_name / 端口 / 部署路径）
+#    NGINX_MANAGE=0 或 NGINX_SERVER_NAME 为空则跳过，交给你的 nginx 自己管理。
+if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command -v nginx >/dev/null 2>&1; then
+    NGINX_DOMAIN="${NGINX_SERVER_NAME%% *}"
+    CERT_LIVE="/etc/letsencrypt/live/$NGINX_DOMAIN"
+
+    # 生成并安装配置文件：HTTP server 块 +（证书存在时）HTTPS server 块
+    render_and_install() {
+        local tmp
+        tmp="$(mktemp)"
+        sed -E -e "s|^[[:space:]]*server_name[[:space:]].*;|    server_name $NGINX_SERVER_NAME;|" \
+            -e "s|127.0.0.1:8099|127.0.0.1:$APP_PORT|" \
+            -e "s|/opt/genealogy-web/web/static|$DEPLOY_PATH/web/static|" \
+            deploy/nginx.conf > "$tmp"
+        if [ -f "$CERT_LIVE/fullchain.pem" ] && [ -f "$CERT_LIVE/privkey.pem" ]; then
+            sed -E -e "s|^[[:space:]]*server_name[[:space:]].*;|    server_name $NGINX_SERVER_NAME;|" \
+                -e "s|/etc/letsencrypt/live/zupu.mugbya.com|/etc/letsencrypt/live/$NGINX_DOMAIN|g" \
+                -e "s|/opt/genealogy-web/web/static|$DEPLOY_PATH/web/static|" \
+                deploy/nginx-ssl.conf >> "$tmp"
+        fi
+        if [ -d /etc/nginx/sites-enabled ]; then
+            # Debian/Ubuntu
+            $SUDO install -m 644 "$tmp" /etc/nginx/sites-available/zupu.conf
+            $SUDO ln -sf /etc/nginx/sites-available/zupu.conf /etc/nginx/sites-enabled/zupu.conf
+        else
+            # CentOS / RHEL / 阿里云 Linux
+            $SUDO install -m 644 "$tmp" /etc/nginx/conf.d/zupu.conf
+        fi
+        rm -f "$tmp"
+    }
+
+    reload_nginx() {
+        if ! $SUDO nginx -t; then
+            echo "!! nginx 配置校验失败，未重载，旧配置继续生效（检查 /etc/nginx 下的其他站点配置是否冲突）" >&2
+            exit 1
+        fi
+        $SUDO systemctl reload nginx 2>/dev/null || $SUDO systemctl restart nginx
+    }
+
+    echo "==> 生成 nginx 配置（server_name: $NGINX_SERVER_NAME）"
+    render_and_install
+
+    # SELinux Enforcing 时 nginx 读 /opt 下的静态文件会被拒，临时打 httpd 标签
+    if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+        $SUDO chcon -R -t httpd_sys_content_t "$DEPLOY_PATH/web/static" 2>/dev/null || true
+    fi
+
+    echo "==> 校验并重载 nginx"
+    reload_nginx
+
+    # 证书缺失：有 certbot 就自动为域名签发（此时 80 端口已指向本站，签发需要它可达）。
+    # certbot 会修改 nginx 配置做验证，签完再按模板重新生成 + 重载。
+    if [ ! -f "$CERT_LIVE/fullchain.pem" ]; then
+        if command -v certbot >/dev/null 2>&1; then
+            echo "==> 申请 HTTPS 证书: $NGINX_DOMAIN"
+            if [ -n "${CERTBOT_EMAIL:-}" ]; then
+                CERTBOT_MAIL_ARGS=(-m "$CERTBOT_EMAIL")
+            else
+                echo "!! 未设置 CERTBOT_EMAIL，证书将不带邮箱注册（建议设置该变量以收到证书到期提醒）"
+                CERTBOT_MAIL_ARGS=(--register-unsafely-without-email)
+            fi
+            if $SUDO certbot certonly --nginx -n --agree-tos "${CERTBOT_MAIL_ARGS[@]}" \
+                    --deploy-hook 'systemctl reload nginx' \
+                    -d "$NGINX_DOMAIN" --keep-until-expiring; then
+                echo "==> 证书已签发，重新生成配置（含 HTTPS）并重载"
+                render_and_install
+                reload_nginx
+            else
+                echo "!! 证书签发失败：确认 80 端口可从公网访问、域名 DNS 已解析到本机，暂时只启用 HTTP" >&2
+            fi
+        else
+            echo "!! 未安装 certbot，暂时只启用 HTTP；可手动签发：certbot --nginx -d $NGINX_DOMAIN"
+        fi
+    else
+        echo "==> 已有 HTTPS 证书: $CERT_LIVE"
+    fi
+else
+    if [ "${NGINX_MANAGE:-1}" = "1" ]; then
+        [ -n "${NGINX_SERVER_NAME:-}" ] && echo "!! 未找到 nginx，跳过反向代理配置（可设 NGINX_MANAGE=0 或自行安装 nginx）" >&2
+    else
+        echo "==> NGINX_MANAGE=0，跳过 nginx 配置管理"
+    fi
+fi
+
+# 6. 健康检查（首次启动要建库/导种子/加载 ip2region，多等一会；用 python 探测，服务器无需装 curl）
 echo "==> 等待服务就绪"
 for _ in $(seq 1 20); do
     if APP_PORT="$APP_PORT" .venv/bin/python - <<'PY'
@@ -100,6 +184,29 @@ except Exception:
 sys.exit(0)
 PY
     then
+        # 配置了 nginx 就顺带验证一遍「域名 → nginx → 应用」整条链路，
+        # 并检查返回页面确实是本站（防止 server_name 没匹配、落到别的默认站点）
+        if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command -v nginx >/dev/null 2>&1; then
+            NGINX_HOST="${NGINX_SERVER_NAME%% *}"
+            if ! NGINX_HOST="$NGINX_HOST" SITE_NAME="$SITE_NAME" .venv/bin/python - <<'PY'
+import os, sys, urllib.request
+req = urllib.request.Request("http://127.0.0.1/",
+                             headers={"Host": os.environ["NGINX_HOST"]})
+try:
+    body = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
+except Exception as exc:
+    print("nginx 探测失败:", exc, file=sys.stderr)
+    sys.exit(1)
+if os.environ["SITE_NAME"] not in body:
+    print("nginx 探测失败: 返回页面不是本站（server_name 未匹配到本配置）", file=sys.stderr)
+    sys.exit(1)
+sys.exit(0)
+PY
+            then
+                echo "!! 通过 nginx 访问失败，检查 nginx 配置与 NGINX_SERVER_NAME 是否与访问域名一致" >&2
+                exit 1
+            fi
+        fi
         echo "==> 部署完成，服务已就绪: http://127.0.0.1:$APP_PORT/"
         exit 0
     fi

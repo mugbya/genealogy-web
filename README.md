@@ -169,7 +169,7 @@ journalctl -u zupu -f
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/zupu
 sudo ln -s /etc/nginx/sites-available/zupu /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d example.com
+sudo certbot --nginx -d zupu.mugbya.com
 ```
 
 注意事项：

@@ -24,11 +24,16 @@
 #   SITE_NAME             站点名称，默认 祖谱
 #   SESSION_LIFETIME      登录态有效期（秒），默认 14 天
 #   FORWARDED_ALLOW_IPS   信任的反代 IP，默认 127.0.0.1（nginx 同机）
+#   NGINX_SERVER_NAME     你的域名（可多个，空格分隔）；默认 zupu.mugbya.com。
+#                         部署会自动生成 nginx 配置、nginx -t 校验并 reload
+#   NGINX_MANAGE          是否由部署管理 nginx，默认 1；设 0 则完全手动管理
+#   CERTBOT_EMAIL         申请 Let's Encrypt 证书用的邮箱；不填则无邮箱注册，
+#                         证书缺失时部署会自动签发 zupu.mugbya.com 的证书
 #   COS_DOWNLOAD_BASE     腾讯云 COS 下载源（可选，同 .env.example）
 #   GITHUB_REPO_URL       GitHub Releases 备用下载源（可选）
 #
 # 前端静态资源（web/static）随代码一起部署、由 Flask 同端口提供；
-# nginx 只需反代 127.0.0.1:8099，参考 deploy/nginx.conf。
+# nginx 只做反代（+可选静态加速），模板见 deploy/nginx.conf。
 
 name: Deploy
 
@@ -53,6 +58,9 @@ env:
   SERVICE_USER: ${{ vars.SERVICE_USER || 'www-data' }}
   SERVICE_NAME: ${{ vars.SERVICE_NAME || 'zupu' }}
   SITE_NAME: ${{ vars.SITE_NAME || '祖谱' }}
+  NGINX_MANAGE: ${{ vars.NGINX_MANAGE || '1' }}
+  NGINX_SERVER_NAME: ${{ vars.NGINX_SERVER_NAME || 'zupu.mugbya.com' }}
+  CERTBOT_EMAIL: ${{ vars.CERTBOT_EMAIL }}
 
 jobs:
   deploy:
@@ -104,6 +112,9 @@ jobs:
           SERVICE_USER=${{ env.SERVICE_USER }}
           SERVICE_NAME=${{ env.SERVICE_NAME }}
           SITE_NAME=${{ env.SITE_NAME }}
+          NGINX_MANAGE=${{ env.NGINX_MANAGE }}
+          NGINX_SERVER_NAME=${{ env.NGINX_SERVER_NAME }}
+          CERTBOT_EMAIL=${{ env.CERTBOT_EMAIL }}
           SESSION_LIFETIME=${{ vars.SESSION_LIFETIME }}
           FORWARDED_ALLOW_IPS=${{ vars.FORWARDED_ALLOW_IPS }}
           COS_DOWNLOAD_BASE=${{ vars.COS_DOWNLOAD_BASE }}
@@ -144,4 +155,9 @@ jobs:
             echo "- 目录: \`$DEPLOY_PATH\`"
             echo "- 服务: \`$SERVICE_NAME.service\`（运行用户 $SERVICE_USER）"
             echo "- 端口: $APP_PORT（nginx 反代 127.0.0.1:$APP_PORT）"
+            if [ "$NGINX_MANAGE" = "1" ] && [ -n "$NGINX_SERVER_NAME" ]; then
+              echo "- nginx: 已按域名 \`$NGINX_SERVER_NAME\` 生成配置（HTTP + HTTPS）并 reload"
+            else
+              echo "- nginx: 未启用自动管理（NGINX_MANAGE=0），沿用你现有的 nginx"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
