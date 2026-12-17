@@ -124,15 +124,23 @@ if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command 
             -e "s|/etc/letsencrypt/live/zupu.mugbya.com|/etc/letsencrypt/live/$NGINX_DOMAIN|g" \
             deploy/zupu.conf > "$raw"
         if [ -f "$CERT_LIVE/fullchain.pem" ] && [ -f "$CERT_LIVE/privkey.pem" ]; then
-            mv "$raw" "$tmp"
+            keep_https=1; skip_redirect=0; skip_proxy=1
         else
-            awk '
-                /^# BEGIN HTTPS$/ { skip = 1 }
-                /^# END HTTPS$/   { skip = 0; next }
-                !skip
-            ' "$raw" > "$tmp"
-            rm -f "$raw"
+            keep_https=0; skip_redirect=1; skip_proxy=0
         fi
+        awk -v keep_https="$keep_https" -v skip_redirect="$skip_redirect" -v skip_proxy="$skip_proxy" '
+            /^[[:space:]]*# BEGIN HTTPS$/        { in_https = 1; next }
+            /^[[:space:]]*# END HTTPS$/          { in_https = 0; next }
+            /^[[:space:]]*# BEGIN SSL-REDIRECT$/ { in_redirect = 1; next }
+            /^[[:space:]]*# END SSL-REDIRECT$/   { in_redirect = 0; next }
+            /^[[:space:]]*# BEGIN HTTP-PROXY$/   { in_proxy = 1; next }
+            /^[[:space:]]*# END HTTP-PROXY$/     { in_proxy = 0; next }
+            in_https && !keep_https      { next }
+            in_redirect && skip_redirect { next }
+            in_proxy && skip_proxy       { next }
+            { print }
+        ' "$raw" > "$tmp"
+        rm -f "$raw"
         if [ -d /etc/nginx/sites-enabled ]; then
             # Debian/Ubuntu
             $SUDO install -m 644 "$tmp" /etc/nginx/sites-available/zupu.conf
@@ -252,13 +260,20 @@ PY
         if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command -v nginx >/dev/null 2>&1; then
             NGINX_HOST="${NGINX_SERVER_NAME%% *}"
             if ! NGINX_HOST="$NGINX_HOST" SITE_NAME="$SITE_NAME" .venv/bin/python - <<'PY'
-import os, sys, urllib.request
-req = urllib.request.Request("http://127.0.0.1/",
-                             headers={"Host": os.environ["NGINX_HOST"]})
-try:
-    body = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
-except Exception as exc:
-    print("nginx 探测失败:", exc, file=sys.stderr)
+import os, sys, http.client
+
+conn = http.client.HTTPConnection("127.0.0.1", timeout=5)
+conn.request("GET", "/", headers={"Host": os.environ["NGINX_HOST"]})
+resp = conn.getresponse()
+status = resp.status
+location = resp.getheader("Location") or ""
+body = resp.read().decode("utf-8", "ignore")
+conn.close()
+# 启用 HTTPS 后 80 会 301 到 https://<域名>，这也算正常
+if status in (301, 308) and location.startswith("https://" + os.environ["NGINX_HOST"]):
+    sys.exit(0)
+if status != 200:
+    print("nginx 探测失败: HTTP", status, file=sys.stderr)
     sys.exit(1)
 if os.environ["SITE_NAME"] not in body:
     print("nginx 探测失败: 返回页面不是本站（server_name 未匹配到本配置）", file=sys.stderr)
