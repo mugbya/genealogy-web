@@ -59,25 +59,30 @@ echo "==> 安装 Python 依赖"
 .venv/bin/pip install -r requirements.txt -q
 
 # 2. 写 .env（0600，每次部署以 Actions 参数为准，覆盖旧值）
-umask 077
-{
-    echo "FLASK_HOST=0.0.0.0"
-    echo "FLASK_PORT=$APP_PORT"
-    echo "FLASK_DEBUG=0"
-    echo "SECRET_KEY=$SECRET_KEY"
-    [ -n "${SESSION_LIFETIME:-}" ] && echo "SESSION_LIFETIME=$SESSION_LIFETIME"
-    echo "SITE_NAME=$SITE_NAME"
-    [ -n "${ADMIN_STATS_KEY:-}" ] && echo "ADMIN_STATS_KEY=$ADMIN_STATS_KEY"
-    [ -n "${FORWARDED_ALLOW_IPS:-}" ] && echo "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"
-    [ -n "${COS_DOWNLOAD_BASE:-}" ] && echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
-    [ -n "${GITHUB_REPO_URL:-}" ] && echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
-} > .env
+#    umask 只作用于这段子 shell，避免影响后面 mkdir 建出 700 的目录
+(
+    umask 077
+    {
+        echo "FLASK_HOST=0.0.0.0"
+        echo "FLASK_PORT=$APP_PORT"
+        echo "FLASK_DEBUG=0"
+        echo "SECRET_KEY=$SECRET_KEY"
+        [ -n "${SESSION_LIFETIME:-}" ] && echo "SESSION_LIFETIME=$SESSION_LIFETIME"
+        echo "SITE_NAME=$SITE_NAME"
+        [ -n "${ADMIN_STATS_KEY:-}" ] && echo "ADMIN_STATS_KEY=$ADMIN_STATS_KEY"
+        [ -n "${FORWARDED_ALLOW_IPS:-}" ] && echo "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"
+        [ -n "${COS_DOWNLOAD_BASE:-}" ] && echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
+        [ -n "${GITHUB_REPO_URL:-}" ] && echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
+    } > .env
+)
 $SUDO chown "$SERVICE_USER:$SERVICE_USER" .env
 chmod 600 .env
 
 # 3. 数据与运行时目录归属服务用户（SQLite 数据库在这里，首次启动自动建库导种子；
-#    var/acme 供 acme.sh webroot 模式存放 ACME 挑战文件）
+#    var/acme 供 acme.sh webroot 模式存放 ACME 挑战文件）。
+#    var 与 var/acme 必须可被 nginx worker 进入（走 SELinux 前先保证 Unix 权限 755）
 mkdir -p data var var/acme
+chmod 755 var var/acme
 $SUDO chown -R "$SERVICE_USER:$SERVICE_USER" data var
 
 # 4. 安装 / 更新 systemd 服务（从仓库模板生成，路径与用户按参数替换）
@@ -138,13 +143,49 @@ if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command 
     echo "==> 生成 nginx 配置（server_name: $NGINX_SERVER_NAME）"
     render_and_install
 
-    # SELinux Enforcing 时 nginx 读 /opt 下的静态文件/ACME 挑战文件会被拒，临时打 httpd 标签
+    # SELinux Enforcing 时 nginx 读 /opt 下的静态文件/ACME 挑战文件会被拒。
+    # 静态目录 chcon 即可；ACME 目录 acme.sh 每次会新建文件，必须配 fcontext
+    # 规则（新文件才按路径继承 httpd 标签），否则新写的挑战文件仍被打成 usr_t。
     if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
-        $SUDO chcon -R -t httpd_sys_content_t "$DEPLOY_PATH/web/static" "$DEPLOY_PATH/var/acme" 2>/dev/null || true
+        $SUDO chcon -R -t httpd_sys_content_t "$DEPLOY_PATH/web/static" 2>/dev/null || true
+        if command -v semanage >/dev/null 2>&1; then
+            $SUDO semanage fcontext -a -t httpd_sys_content_t "$DEPLOY_PATH/var/acme(/.*)?" 2>/dev/null \
+                || $SUDO semanage fcontext -m -t httpd_sys_content_t "$DEPLOY_PATH/var/acme(/.*)?" 2>/dev/null \
+                || true
+            $SUDO restorecon -Rv "$DEPLOY_PATH/var/acme" >/dev/null 2>&1 || true
+        else
+            echo "!! 未安装 semanage（policycoreutils-python-utils），" \
+                 "SELinux Enforcing 下 acme.sh webroot 可能 403；可改用 acme.sh --nginx 模式" >&2
+        fi
     fi
 
     echo "==> 校验并重载 nginx"
     reload_nginx
+
+    # ACME 挑战路径自检：写探测文件 → 走 nginx 请求 → 清理（验证 webroot 模式可用）
+    ACME_DIR="$DEPLOY_PATH/var/acme/.well-known/acme-challenge"
+    mkdir -p "$ACME_DIR"
+    chmod 755 "$DEPLOY_PATH/var/acme" "$ACME_DIR" 2>/dev/null || true
+    ACME_PROBE="zupu-deploy-probe-$$"
+    printf '%s' "$ACME_PROBE" > "$ACME_DIR/$ACME_PROBE"
+    chmod 644 "$ACME_DIR/$ACME_PROBE"
+    if NGINX_HOST="$NGINX_DOMAIN" ACME_PROBE="$ACME_PROBE" .venv/bin/python - <<'PY'
+import os, sys, urllib.request
+url = "http://127.0.0.1/.well-known/acme-challenge/%s" % os.environ["ACME_PROBE"]
+req = urllib.request.Request(url, headers={"Host": os.environ["NGINX_HOST"]})
+try:
+    body = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "ignore")
+except Exception as exc:
+    print("ACME 路径探测失败:", exc, file=sys.stderr)
+    sys.exit(1)
+sys.exit(0 if os.environ["ACME_PROBE"] in body else 1)
+PY
+    then
+        echo "==> ACME 挑战路径自检通过"
+    else
+        echo "!! ACME 挑战路径不可用：acme.sh webroot 模式会 404/403（检查 SELinux 标签与目录权限）" >&2
+    fi
+    rm -f "$ACME_DIR/$ACME_PROBE"
 
     # 证书缺失：有 certbot 就自动为域名签发（此时 80 端口已指向本站，签发需要它可达）。
     # certbot 会修改 nginx 配置做验证，签完再按模板重新生成 + 重载。
