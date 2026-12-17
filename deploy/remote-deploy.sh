@@ -75,8 +75,9 @@ umask 077
 $SUDO chown "$SERVICE_USER:$SERVICE_USER" .env
 chmod 600 .env
 
-# 3. 数据与运行时目录归属服务用户（SQLite 数据库在这里，首次启动自动建库导种子）
-mkdir -p data var
+# 3. 数据与运行时目录归属服务用户（SQLite 数据库在这里，首次启动自动建库导种子；
+#    var/acme 供 acme.sh webroot 模式存放 ACME 挑战文件）
+mkdir -p data var var/acme
 $SUDO chown -R "$SERVICE_USER:$SERVICE_USER" data var
 
 # 4. 安装 / 更新 systemd 服务（从仓库模板生成，路径与用户按参数替换）
@@ -102,7 +103,7 @@ if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command 
         raw="$tmp.raw"
         sed -E -e "s|^[[:space:]]*server_name[[:space:]].*;|    server_name $NGINX_SERVER_NAME;|" \
             -e "s|127.0.0.1:8099|127.0.0.1:$APP_PORT|" \
-            -e "s|/opt/genealogy-web/web/static|$DEPLOY_PATH/web/static|" \
+            -e "s|/opt/genealogy-web|$DEPLOY_PATH|g" \
             -e "s|/etc/letsencrypt/live/zupu.mugbya.com|/etc/letsencrypt/live/$NGINX_DOMAIN|g" \
             deploy/zupu.conf > "$raw"
         if [ -f "$CERT_LIVE/fullchain.pem" ] && [ -f "$CERT_LIVE/privkey.pem" ]; then
@@ -137,9 +138,9 @@ if [ "${NGINX_MANAGE:-1}" = "1" ] && [ -n "${NGINX_SERVER_NAME:-}" ] && command 
     echo "==> 生成 nginx 配置（server_name: $NGINX_SERVER_NAME）"
     render_and_install
 
-    # SELinux Enforcing 时 nginx 读 /opt 下的静态文件会被拒，临时打 httpd 标签
+    # SELinux Enforcing 时 nginx 读 /opt 下的静态文件/ACME 挑战文件会被拒，临时打 httpd 标签
     if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
-        $SUDO chcon -R -t httpd_sys_content_t "$DEPLOY_PATH/web/static" 2>/dev/null || true
+        $SUDO chcon -R -t httpd_sys_content_t "$DEPLOY_PATH/web/static" "$DEPLOY_PATH/var/acme" 2>/dev/null || true
     fi
 
     echo "==> 校验并重载 nginx"
