@@ -26,6 +26,25 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo -n"; fi
 
 echo "==> 部署目录: $DEPLOY_PATH | 端口: $APP_PORT | 服务: $SERVICE_NAME | 运行用户: $SERVICE_USER"
 
+# 运行用户不存在就自动建一个系统用户（CentOS/Alibaba Cloud Linux 等没有
+# www-data；想复用已有用户（如 nginx）就设 SERVICE_USER 变量）。
+if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+    echo "==> 系统用户 $SERVICE_USER 不存在，自动创建（可用 SERVICE_USER 参数指定已有用户）"
+    if $SUDO useradd --system --shell /usr/sbin/nologin -M "$SERVICE_USER" 2>/dev/null; then
+        :
+    elif $SUDO adduser -r -s /sbin/nologin "$SERVICE_USER" 2>/dev/null; then
+        :
+    else
+        echo "!! 创建用户 $SERVICE_USER 失败：请手动创建，或用 SERVICE_USER 指定已有用户" >&2
+        exit 1
+    fi
+fi
+# systemd 单元里 Group= 与用户同名，确保同名组也存在（部分发行版 useradd 不建组）
+if ! getent group "$SERVICE_USER" >/dev/null 2>&1 && ! grep -q "^$SERVICE_USER:" /etc/group 2>/dev/null; then
+    $SUDO groupadd --system "$SERVICE_USER" \
+        || { echo "!! 创建同名用户组 $SERVICE_USER 失败" >&2; exit 1; }
+fi
+
 # 1. Python 虚拟环境 + 依赖
 cd "$DEPLOY_PATH"
 if [ ! -x .venv/bin/python ]; then
@@ -53,7 +72,7 @@ umask 077
     [ -n "${COS_DOWNLOAD_BASE:-}" ] && echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
     [ -n "${GITHUB_REPO_URL:-}" ] && echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
 } > .env
-chown "$SERVICE_USER:$SERVICE_USER" .env
+$SUDO chown "$SERVICE_USER:$SERVICE_USER" .env
 chmod 600 .env
 
 # 3. 数据与运行时目录归属服务用户（SQLite 数据库在这里，首次启动自动建库导种子）

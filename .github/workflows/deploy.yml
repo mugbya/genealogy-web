@@ -89,7 +89,7 @@ jobs:
           ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new "$TARGET" "
             command -v rsync >/dev/null || echo '!! 服务器缺少 rsync（Debian/Ubuntu: apt install -y rsync）';
             command -v python3 >/dev/null || echo '!! 服务器缺少 python3';
-            id '$SERVICE_USER' >/dev/null 2>&1 || echo \"!! 系统用户 $SERVICE_USER 不存在，部署会在启动服务时失败\";
+            id '$SERVICE_USER' >/dev/null 2>&1 || echo \"== 系统用户 $SERVICE_USER 不存在，部署时会自动创建\";
             true
           "
 
