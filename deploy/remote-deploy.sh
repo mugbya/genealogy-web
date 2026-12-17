@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# 服务器端部署脚本 —— 由 GitHub Actions 通过 ssh 执行，一般不手动运行：
+#   ssh host "bash -s /tmp/xxx.env /opt/genealogy-web" < deploy/remote-deploy.sh
+#
+# 第 1 个参数是参数清单文件（KEY=VALUE，含敏感信息，脚本退出时删除），
+# 第 2 个参数是部署目录。执行者要求是 root，或有免密 sudo。
+#
+# 代码已由 rsync 同步到部署目录（data/、var/、.env 不参与同步，
+# 服务器上已有的数据库与运行数据不会被动）。
+set -euo pipefail
+
+ENV_FILE="${1:?缺少参数清单文件路径}"
+DEPLOY_PATH="${2:-/opt/genealogy-web}"
+
+# shellcheck source=/dev/null
+source "$ENV_FILE"
+trap 'rm -f "$ENV_FILE"' EXIT
+
+APP_PORT="${APP_PORT:-8099}"
+SERVICE_USER="${SERVICE_USER:-www-data}"
+SERVICE_NAME="${SERVICE_NAME:-zupu}"
+SITE_NAME="${SITE_NAME:-祖谱}"
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then SUDO="sudo -n"; fi
+
+echo "==> 部署目录: $DEPLOY_PATH | 端口: $APP_PORT | 服务: $SERVICE_NAME | 运行用户: $SERVICE_USER"
+
+# 1. Python 虚拟环境 + 依赖
+cd "$DEPLOY_PATH"
+if [ ! -x .venv/bin/python ]; then
+    echo "==> 创建虚拟环境 .venv"
+    if ! python3 -m venv .venv; then
+        echo "!! 创建 venv 失败：请在服务器安装 python3 与 python3-venv（Debian/Ubuntu: apt install -y python3-venv）" >&2
+        exit 1
+    fi
+fi
+echo "==> 安装 Python 依赖"
+.venv/bin/pip install --upgrade pip -q
+.venv/bin/pip install -r requirements.txt -q
+
+# 2. 写 .env（0600，每次部署以 Actions 参数为准，覆盖旧值）
+umask 077
+{
+    echo "FLASK_HOST=0.0.0.0"
+    echo "FLASK_PORT=$APP_PORT"
+    echo "FLASK_DEBUG=0"
+    echo "SECRET_KEY=$SECRET_KEY"
+    [ -n "${SESSION_LIFETIME:-}" ] && echo "SESSION_LIFETIME=$SESSION_LIFETIME"
+    echo "SITE_NAME=$SITE_NAME"
+    [ -n "${ADMIN_STATS_KEY:-}" ] && echo "ADMIN_STATS_KEY=$ADMIN_STATS_KEY"
+    [ -n "${FORWARDED_ALLOW_IPS:-}" ] && echo "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"
+    [ -n "${COS_DOWNLOAD_BASE:-}" ] && echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
+    [ -n "${GITHUB_REPO_URL:-}" ] && echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
+} > .env
+chown "$SERVICE_USER:$SERVICE_USER" .env
+chmod 600 .env
+
+# 3. 数据与运行时目录归属服务用户（SQLite 数据库在这里，首次启动自动建库导种子）
+mkdir -p data var
+$SUDO chown -R "$SERVICE_USER:$SERVICE_USER" data var
+
+# 4. 安装 / 更新 systemd 服务（从仓库模板生成，路径与用户按参数替换）
+UNIT="/etc/systemd/system/$SERVICE_NAME.service"
+sed -e "s|/opt/genealogy-web|$DEPLOY_PATH|g" -e "s|www-data|$SERVICE_USER|g" \
+    deploy/zupu.service | $SUDO tee "$UNIT" > /dev/null
+$SUDO systemctl daemon-reload
+$SUDO systemctl enable "$SERVICE_NAME.service" > /dev/null
+echo "==> 重启服务 $SERVICE_NAME"
+$SUDO systemctl restart "$SERVICE_NAME.service"
+
+# 5. 健康检查（首次启动要建库/导种子/加载 ip2region，多等一会；用 python 探测，服务器无需装 curl）
+echo "==> 等待服务就绪"
+for _ in $(seq 1 20); do
+    if APP_PORT="$APP_PORT" .venv/bin/python - <<'PY'
+import os, sys, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:%s/" % os.environ["APP_PORT"], timeout=3)
+except Exception:
+    sys.exit(1)
+sys.exit(0)
+PY
+    then
+        echo "==> 部署完成，服务已就绪: http://127.0.0.1:$APP_PORT/"
+        exit 0
+    fi
+    sleep 2
+done
+
+echo "!! 健康检查失败，最近日志：" >&2
+$SUDO journalctl -u "$SERVICE_NAME.service" -n 60 --no-pager >&2 || true
+exit 1

@@ -1,0 +1,147 @@
+# 自动部署：push 到 main（或手动触发）→ rsync 代码到服务器 → 装依赖 →
+# 用参数生成 .env → 安装/重启 systemd 服务 → 健康检查。
+#
+# 所有主机、密钥、认证信息全部走 GitHub 参数，仓库里不写死任何值：
+#
+# 【必填 Secrets】(仓库 Settings → Secrets and variables → Actions → Secrets)
+#   SSH_HOST          服务器 IP 或域名
+#   SSH_USER          SSH 登录用户，要求 root 或有免密 sudo
+#   SSH_PRIVATE_KEY   SSH 登录私钥（完整内容含 BEGIN/END 行；
+#                     对应公钥放服务器 ~/.ssh/authorized_keys）
+#   SECRET_KEY        Flask 会话签名密钥
+#                     生成：python3 -c "import secrets;print(secrets.token_hex(32))"
+#
+# 【可选 Secrets】
+#   SSH_PORT          SSH 端口，默认 22
+#   ADMIN_STATS_KEY   /admin/stats 统计后台访问密钥（不填则首次启动自动
+#                     生成到服务器 data/admin_key.txt）
+#
+# 【可选 Variables】(同页面的 Variables 标签，不填用默认值)
+#   DEPLOY_PATH           部署目录，默认 /opt/genealogy-web
+#   APP_PORT              应用监听端口，默认 8099（nginx 反代这个端口）
+#   SERVICE_USER          运行服务的系统用户，默认 www-data
+#   SERVICE_NAME          systemd 服务名，默认 zupu
+#   SITE_NAME             站点名称，默认 祖谱
+#   SESSION_LIFETIME      登录态有效期（秒），默认 14 天
+#   FORWARDED_ALLOW_IPS   信任的反代 IP，默认 127.0.0.1（nginx 同机）
+#   COS_DOWNLOAD_BASE     腾讯云 COS 下载源（可选，同 .env.example）
+#   GITHUB_REPO_URL       GitHub Releases 备用下载源（可选）
+#
+# 前端静态资源（web/static）随代码一起部署、由 Flask 同端口提供；
+# nginx 只需反代 127.0.0.1:8099，参考 deploy/nginx.conf。
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/genealogy-web' }}
+  APP_PORT: ${{ vars.APP_PORT || '8099' }}
+  SERVICE_USER: ${{ vars.SERVICE_USER || 'www-data' }}
+  SERVICE_NAME: ${{ vars.SERVICE_NAME || 'zupu' }}
+  SITE_NAME: ${{ vars.SITE_NAME || '祖谱' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检查必填参数
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        run: |
+          miss=""
+          [ -n "$SSH_HOST" ] || miss="$miss SSH_HOST"
+          [ -n "$SSH_USER" ] || miss="$miss SSH_USER"
+          [ -n "$SSH_PRIVATE_KEY" ] || miss="$miss SSH_PRIVATE_KEY"
+          [ -n "$SECRET_KEY" ] || miss="$miss SECRET_KEY"
+          if [ -n "$miss" ]; then
+            echo "::error::缺少必填 Secrets:$miss —— 在仓库 Settings → Secrets and variables → Actions 里添加"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: 配置 SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+      - name: 服务器环境预检
+        run: |
+          TARGET="${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}"
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new "$TARGET" "
+            command -v rsync >/dev/null || echo '!! 服务器缺少 rsync（Debian/Ubuntu: apt install -y rsync）';
+            command -v python3 >/dev/null || echo '!! 服务器缺少 python3';
+            id '$SERVICE_USER' >/dev/null 2>&1 || echo \"!! 系统用户 $SERVICE_USER 不存在，部署会在启动服务时失败\";
+            true
+          "
+
+      - name: 生成部署参数文件（含敏感信息，部署完由服务器端脚本删除）
+        run: |
+          umask 077
+          cat > /tmp/zupu-deploy.env <<'EOF'
+          SECRET_KEY=${{ secrets.SECRET_KEY }}
+          ADMIN_STATS_KEY=${{ secrets.ADMIN_STATS_KEY }}
+          DEPLOY_PATH=${{ env.DEPLOY_PATH }}
+          APP_PORT=${{ env.APP_PORT }}
+          SERVICE_USER=${{ env.SERVICE_USER }}
+          SERVICE_NAME=${{ env.SERVICE_NAME }}
+          SITE_NAME=${{ env.SITE_NAME }}
+          SESSION_LIFETIME=${{ vars.SESSION_LIFETIME }}
+          FORWARDED_ALLOW_IPS=${{ vars.FORWARDED_ALLOW_IPS }}
+          COS_DOWNLOAD_BASE=${{ vars.COS_DOWNLOAD_BASE }}
+          GITHUB_REPO_URL=${{ vars.GITHUB_REPO_URL }}
+          EOF
+
+      - name: 上传参数文件
+        run: |
+          TARGET="${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}"
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new "$TARGET" \
+            'cat > /tmp/zupu-deploy.env && chmod 600 /tmp/zupu-deploy.env' \
+            < /tmp/zupu-deploy.env
+
+      - name: 同步代码到服务器
+        # data/ var/ 不参与同步：服务器上已有的 SQLite 数据库、上传文件不受影响
+        run: |
+          TARGET="${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}"
+          rsync -az --no-owner --no-group --delete \
+            --exclude '.git/' --exclude '.github/' --exclude '.zcode/' \
+            --exclude '__pycache__/' --exclude '*.pyc' \
+            --exclude '.venv/' --exclude 'venv/' --exclude '.env' \
+            --exclude 'data/' --exclude 'var/' \
+            -e "ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=accept-new" \
+            ./ "$TARGET:$DEPLOY_PATH/"
+
+      - name: 服务器上执行部署（装依赖 / 写 .env / 重启服务 / 健康检查）
+        run: |
+          TARGET="${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}"
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new "$TARGET" \
+            "bash -s /tmp/zupu-deploy.env '$DEPLOY_PATH'" \
+            < deploy/remote-deploy.sh
+
+      - name: 部署摘要
+        run: |
+          {
+            echo "### 部署完成 ✅"
+            echo "- 提交: \`${GITHUB_SHA::7}\`"
+            echo "- 目录: \`$DEPLOY_PATH\`"
+            echo "- 服务: \`$SERVICE_NAME.service\`（运行用户 $SERVICE_USER）"
+            echo "- 端口: $APP_PORT（nginx 反代 127.0.0.1:$APP_PORT）"
+          } >> "$GITHUB_STEP_SUMMARY"
