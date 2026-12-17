@@ -10,6 +10,7 @@
 import io
 import json
 import os
+import re
 import sys
 
 _SRC_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -53,11 +54,12 @@ _DOWNLOAD_EXCLUDE_EXTS = (
     # Tauri 自动更新用的差量包/清单，不是给人装的安装包
     '.nsis.zip', '.msi.zip', '.app.tar.gz', '.appimage.tar.gz',
 )
-# 同一「平台+架构」下，不同安装方式要各自保留（AppImage 与 deb 不能互相顶掉），
+# 同一「平台+架构」下，不同安装方式要各自保留（AppImage 与 deb 不能互相顶掉，
+# exe 与 msi 也各留一份——有人习惯双击 exe，有人只认 msi），
 # 所以去重槽位是「平台+架构+安装方式」
 _DOWNLOAD_FORMAT_FAMILY = {
-    '.msi': 'installer',
-    '.exe': 'installer',
+    '.msi': 'msi',
+    '.exe': 'exe',
     '.dmg': 'dmg',
     '.pkg': 'pkg',
     '.appimage': 'appimage',
@@ -65,6 +67,15 @@ _DOWNLOAD_FORMAT_FAMILY = {
     '.rpm': 'rpm',
     '.tar.gz': 'tarball',
 }
+# 安装包来自哪个渠道；同一槽位同版本时本地镜像优先（国内下载更快）
+_DOWNLOAD_SOURCE_LABELS = {
+    'local': '本地镜像',
+    'cos': 'COS 镜像',
+    'github': 'GitHub',
+}
+_DOWNLOAD_SOURCE_RANK = {'local': 2, 'cos': 1, 'github': 0}
+
+_VERSION_RE = re.compile(r'(\d+(?:\.\d+){1,3})')
 
 
 app = Flask(__name__,
@@ -849,9 +860,10 @@ def _arch_short(platform, arch):
 
 # 安装方式的人话描述：用户不该靠猜扩展名
 _FORMAT_LABELS = {
-    'installer': ('安装包', '双击安装'),
+    'exe': ('EXE 安装包', '双击安装'),
+    'msi': ('MSI 安装包', '双击安装'),
     'dmg': ('磁盘映像', '拖进「应用程序」'),
-    'pkg': ('安装包', '双击安装'),
+    'pkg': ('pkg 安装包', '双击安装'),
     'appimage': ('免安装', 'chmod +x 后直接运行'),
     'deb': ('deb 包', 'dpkg -i 安装'),
     'rpm': ('rpm 包', 'rpm -i 安装'),
@@ -861,6 +873,40 @@ _FORMAT_LABELS = {
 
 def _format_label(family):
     return _FORMAT_LABELS.get(family, ('安装包', ''))
+
+
+def _version_of(name):
+    """从文件名/标签里取版本号：genealogy_1.0.1_aarch64.dmg → (1, 0, 1)。"""
+    match = _VERSION_RE.search(name or '')
+    if not match:
+        return ()
+    return tuple(int(part) for part in match.group(1).split('.'))
+
+
+def _download_item(name, url, size, date, sort_ts, source):
+    """把本地 / COS / GitHub 三种来源的安装包统一成模板能用的结构。"""
+    platform = _platform_of(name)
+    arch = _arch_of(name)
+    family = _format_family(name)
+    version = _version_of(name)
+    return {
+        'name': name,
+        'platform': platform,
+        'arch': arch,
+        'family': family,
+        'arch_label': _arch_label(platform, arch),
+        'arch_short': _arch_short(platform, arch),
+        'format_label': _format_label(family)[0],
+        'format_hint': _format_label(family)[1],
+        'size': size,
+        'date': date,
+        'sort_ts': sort_ts,
+        'version': version,
+        'version_label': '.'.join(str(part) for part in version),
+        'source': source,
+        'source_label': _DOWNLOAD_SOURCE_LABELS[source],
+        'url': url,
+    }
 
 
 def _local_download_items():
@@ -877,32 +923,25 @@ def _local_download_items():
             st = os.stat(path)
         except OSError:
             continue
-        platform = _platform_of(name)
-        arch = _arch_of(name)
-        family = _format_family(name)
-        items.append({
-            'name': name,
-            'platform': platform,
-            'arch': arch,
-            'family': family,
-            'arch_label': _arch_label(platform, arch),
-            'arch_short': _arch_short(platform, arch),
-            'format_label': _format_label(family)[0],
-            'format_hint': _format_label(family)[1],
-            'size': _human_size(st.st_size),
-            'date': time.strftime('%Y-%m-%d', time.localtime(st.st_mtime)),
-            'sort_ts': st.st_mtime,
-            'url': url_for('download_file', filename=name),
-        })
+        items.append(_download_item(
+            name,
+            url_for('download_file', filename=name),
+            _human_size(st.st_size),
+            time.strftime('%Y-%m-%d', time.localtime(st.st_mtime)),
+            st.st_mtime,
+            'local'))
     return items
 
 
 _cos_list_cache = {'ts': 0.0, 'good': []}
 
 
-def _http_get(url):
-    req = urllib.request.Request(url, headers={'User-Agent': 'zupu-web'})
-    with urllib.request.urlopen(req, timeout=5) as resp:
+def _http_get(url, timeout=5, headers=None):
+    merged = {'User-Agent': 'zupu-web'}
+    if headers:
+        merged.update(headers)
+    req = urllib.request.Request(url, headers=merged)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -932,23 +971,13 @@ def _cos_download_items():
                     time.strptime(modified[:19], '%Y-%m-%dT%H:%M:%S'))
             except ValueError:
                 sort_ts = 0.0
-            platform = _platform_of(key)
-            arch = _arch_of(key)
-            family = _format_family(key)
-            items.append({
-                'name': base_name,
-                'platform': platform,
-                'arch': arch,
-                'family': family,
-                'arch_label': _arch_label(platform, arch),
-                'arch_short': _arch_short(platform, arch),
-                'format_label': _format_label(family)[0],
-                'format_hint': _format_label(family)[1],
-                'size': _human_size(int(content.findtext(ns + 'Size') or 0)),
-                'date': modified[:10],
-                'sort_ts': sort_ts,
-                'url': base + '/' + urllib.parse.quote(key),
-            })
+            items.append(_download_item(
+                base_name,
+                base + '/' + urllib.parse.quote(key),
+                _human_size(int(content.findtext(ns + 'Size') or 0)),
+                modified[:10],
+                sort_ts,
+                'cos'))
     except Exception:
         return _cos_list_cache['good']
     _cos_list_cache['ts'] = now
@@ -956,47 +985,213 @@ def _cos_download_items():
     return items
 
 
-_github_cache = {'ts': 0.0, 'tag': None}
+_GITHUB_API = 'https://api.github.com/repos/{}/releases/latest'
+# 上次成功拿到的 API 结果（重启后还能用，不必等第一次请求成功）
+_GITHUB_CACHE_PATH = os.path.join(config.RUNTIME_DIR, 'github-release.json')
+# 仓库内快照：由 .github/workflows/sync-releases.yml 定时生成并同步到服务器
+_GITHUB_SNAPSHOT_PATH = os.path.join(config.BASE_DIR, 'web', 'static',
+                                     'releases.json')
+# 内存缓存：成功后缓存 10 分钟；失败后只在 retry 窗口内重试，
+# 避免 GitHub 限流/网络故障时每个请求都干等超时。
+_github_cache = {'slug': '', 'ts': 0.0, 'ttl': 0.0, 'release': None}
+
+
+def _github_repo_slug():
+    """配置里可以写仓库主页、.git 地址或 owner/name，统一成 owner/name。"""
+    repo = (config.GITHUB_REPO_URL or '').strip().rstrip('/')
+    if repo.endswith('.git'):
+        repo = repo[:-len('.git')]
+    if 'github.com/' in repo:
+        repo = repo.split('github.com/', 1)[-1].strip('/')
+    if not repo or '/' not in repo:
+        return ''
+    return repo
+
+
+def _github_release_url(slug):
+    return 'https://github.com/{}/releases'.format(slug)
+
+
+def _parse_iso_ts(value):
+    try:
+        return time.mktime(time.strptime(value[:19], '%Y-%m-%dT%H:%M:%S'))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _github_release_from_api(slug):
+    data = json.loads(_http_get(
+        _GITHUB_API.format(slug), timeout=6,
+        headers={'Accept': 'application/vnd.github+json'}))
+    tag = data.get('tag_name') or data.get('name') or ''
+    published_at = data.get('published_at') or ''
+    items = []
+    for asset in data.get('assets') or []:
+        name = asset.get('name') or ''
+        if not name or not _is_downloadable(name):
+            continue
+        updated = asset.get('updated_at') or published_at
+        items.append(_download_item(
+            name,
+            asset.get('browser_download_url') or '',
+            _human_size(int(asset.get('size') or 0)),
+            updated[:10],
+            _parse_iso_ts(updated),
+            'github'))
+    if not items:
+        raise ValueError('最新 Release 里没有可下载的安装包')
+    return {
+        'slug': slug,
+        'tag': tag,
+        'url': _github_release_url(slug),
+        'date': published_at[:10],
+        'source': 'api',
+        'items': items,
+    }
+
+
+def _normalize_release_items(release):
+    """缓存文件是 JSON，版本元组会退化成列表；补齐派生字段。
+
+    不补的话，旧版本写下的缓存里没有 version_label，页面会直接 500；
+    列表和元组混在一起比较版本号也会 TypeError。
+    """
+    for item in release.get('items') or []:
+        name = item.get('name') or ''
+        version = item.get('version')
+        if not isinstance(version, tuple):
+            version = _version_of(name)
+            item['version'] = version
+        if not item.get('version_label'):
+            item['version_label'] = '.'.join(str(part) for part in version)
+    return release
+
+
+def _load_github_cache(slug):
+    """读上次成功写入的 API 结果；仓库换了或文件损坏都当作没有。"""
+    try:
+        with open(_GITHUB_CACHE_PATH, encoding='utf-8') as fp:
+            cached = json.load(fp)
+    except (OSError, ValueError):
+        return None
+    if cached.get('slug') != slug or not cached.get('items'):
+        return None
+    cached['source'] = 'cache'
+    return _normalize_release_items(cached)
+
+
+def _save_github_cache(release):
+    try:
+        os.makedirs(config.RUNTIME_DIR, exist_ok=True)
+        with open(_GITHUB_CACHE_PATH, 'w', encoding='utf-8') as fp:
+            json.dump(release, fp, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def _load_release_snapshot(slug):
+    """读仓库内快照 web/static/releases.json。
+
+    服务器访问不了 api.github.com（限流、网络受限）时，至少还有这份
+    同源清单可用；内容由 sync-releases 工作流每 10 分钟刷新。
+    """
+    try:
+        with open(_GITHUB_SNAPSHOT_PATH, encoding='utf-8') as fp:
+            data = json.load(fp)
+    except (OSError, ValueError):
+        return None
+    if data.get('repo') and data['repo'] != slug:
+        return None
+    items = []
+    for f in data.get('files') or []:
+        name = f.get('name') or ''
+        if not name or not _is_downloadable(name):
+            continue
+        items.append(_download_item(
+            name,
+            f.get('url') or '',
+            _human_size(int(f.get('size') or 0)),
+            f.get('date') or '',
+            _parse_iso_ts((f.get('date') or '') + 'T00:00:00'),
+            'github'))
+    if not items:
+        return None
+    return {
+        'slug': slug,
+        'tag': data.get('tag') or '',
+        'url': _github_release_url(slug),
+        'date': data.get('releaseDate') or '',
+        'source': 'snapshot',
+        'items': items,
+    }
+
+
+def _github_fallback(slug):
+    """API 不通时的兜底：磁盘缓存与仓库快照里挑版本更新的那份。"""
+    cached = _load_github_cache(slug)
+    snapshot = _load_release_snapshot(slug)
+    if cached and snapshot:
+        cached_key = (_version_of(cached.get('tag')), cached.get('date') or '')
+        snapshot_key = (_version_of(snapshot.get('tag')),
+                        snapshot.get('date') or '')
+        return snapshot if snapshot_key > cached_key else cached
+    return cached or snapshot
 
 
 def _github_release():
-    repo = (config.GITHUB_REPO_URL or '').rstrip('/')
-    if repo.endswith('.git'):
-        repo = repo[:-len('.git')]
-    if not repo:
+    """GitHub 最新 Release 与安装包清单。
+
+    取数顺序：内存缓存 → GitHub API → 上次成功的磁盘缓存 → 仓库内快照。
+    整个页面都在服务端取数，浏览器不会直连 api.github.com，
+    所以匿名限流（60 次/小时按 IP）只可能影响本机，不会影响访客。
+    """
+    slug = _github_repo_slug()
+    if not slug:
         return None
     now = time.time()
-    if now - _github_cache['ts'] < config.GITHUB_RELEASE_CACHE_SECONDS:
-        return {'tag': _github_cache['tag'], 'url': repo + '/releases'}
-    tag = None
+    if (_github_cache['slug'] == slug and _github_cache['release']
+            and now < _github_cache['ts'] + _github_cache['ttl']):
+        return _github_cache['release']
     try:
-        data = json.loads(_http_get(
-            'https://api.github.com/repos/'
-            + repo.split('github.com/', 1)[-1] + '/releases/latest'))
-        tag = data.get('tag_name') or None
+        release = _github_release_from_api(slug)
+        _save_github_cache(release)
+        ttl = config.GITHUB_RELEASE_CACHE_SECONDS
     except Exception:
-        pass
-    _github_cache['ts'] = now
-    _github_cache['tag'] = tag
-    return {'tag': tag, 'url': repo + '/releases'}
+        release = _github_fallback(slug)
+        ttl = config.GITHUB_RELEASE_RETRY_SECONDS
+        if release is None:
+            release = {'slug': slug, 'tag': '', 'date': '', 'source': 'none',
+                       'url': _github_release_url(slug), 'items': []}
+    _github_cache.update(slug=slug, ts=now, ttl=ttl, release=release)
+    return release
 
 
-def _list_download_groups():
-    """合并本地与 COS 清单，按平台分组。
+def _item_rank(item):
+    """同一槽位内的优劣：版本号 > 时间 > 本地源 > 文件名。"""
+    return (item['version'], item['sort_ts'],
+            _DOWNLOAD_SOURCE_RANK[item['source']], item['name'])
 
-    去重槽位是「平台+架构+安装方式」：同一个 .dmg 只留最新一版，
+
+def _list_download_groups(github=None):
+    """合并本地 / COS / GitHub 三个渠道，按平台分组。
+
+    去重槽位是「平台+架构+安装方式」：同一个 .dmg 只留版本最高的一份，
     但 mac 的 dmg 与 pkg、linux 的 AppImage 与 deb 各自独立保留。
+    同版本同时存在时本地镜像优先——国内下载比 GitHub 快。
     """
+    if github is None:
+        github = _github_release()
+    sources = _local_download_items() + _cos_download_items()
+    if github:
+        sources += github['items']
     by_name = {}
-    for it in _local_download_items() + _cos_download_items():
+    for it in sources:
         by_name.setdefault(it['name'], it)
     latest = {}
     for it in by_name.values():
-        key = (it['platform'], _arch_of(it['name']),
-               _format_family(it['name']))
+        key = (it['platform'], it['arch'], it['family'])
         cur = latest.get(key)
-        if cur is None or (it['sort_ts'], it['name']) > (cur['sort_ts'],
-                                                         cur['name']):
+        if cur is None or _item_rank(it) > _item_rank(cur):
             latest[key] = it
     items = sorted(latest.values(), key=lambda it: (-it['sort_ts'], it['name']))
     groups = []
@@ -1005,12 +1200,15 @@ def _list_download_groups():
         if not files:
             continue
         name, icon = _DOWNLOAD_GROUP_META[key]
+        primary = _primary_file(files)
         groups.append({
             'key': key,
             'name': name,
             'icon': icon,
             'files': files,
-            'primary': _primary_file(files),
+            'primary': primary,
+            # 卡片上直接标出「这个系统下的是哪个版本」，不用用户自己猜
+            'version_label': primary['version_label'],
             'arch_count': len({f['arch'] for f in files if f['arch']}),
             'latest': max((f['date'] for f in files), default=''),
         })
@@ -1022,6 +1220,7 @@ def _list_download_groups():
             'icon': 'bi-file-earmark-zip',
             'files': others,
             'primary': others[0],
+            'version_label': others[0]['version_label'],
             'arch_count': 0,
             'latest': max((f['date'] for f in others), default=''),
         })
@@ -1029,11 +1228,17 @@ def _list_download_groups():
 
 
 def _primary_file(files):
-    """平台内推荐哪个包：优先原生安装包，其次架构默认值（mac 偏 arm64）。"""
+    """平台内推荐哪个包：优先原生安装包，其次架构默认值。
+
+    架构默认 x64：mac 的 x64 包在 Apple Silicon 上能靠 Rosetta 跑，
+    而 arm64 包在 Intel Mac 上直接打不开；浏览器支持 UA-CH 时 JS 再把
+    Apple Silicon 访客换成原生 arm64 包（Safari 没有 UA-CH，只能拿保守选项）。
+    Windows 下 exe 排在 msi 前面：双击就能装，不用管 msiexec。
+    """
     def score(f):
-        family_rank = {'installer': 0, 'dmg': 1, 'pkg': 2, 'deb': 3,
-                       'appimage': 4, 'rpm': 5, 'tarball': 6}
-        arch_rank = {'arm64': 0, 'x64': 1}
+        family_rank = {'exe': 0, 'msi': 1, 'dmg': 2, 'pkg': 3, 'deb': 4,
+                       'appimage': 5, 'rpm': 6, 'tarball': 7}
+        arch_rank = {'x64': 0, 'arm64': 1}
         return (family_rank.get(f['family'], 9),
                 arch_rank.get(f['arch'], 2),
                 -f['sort_ts'])
@@ -1042,11 +1247,14 @@ def _primary_file(files):
 
 @app.route('/download')
 def download_page():
-    groups = _list_download_groups()
+    github = _github_release()
+    groups = _list_download_groups(github)
     return render_template('download.html',
                            groups=groups,
-                           github=_github_release(),
-                           version=_latest_version(),
+                           github=github,
+                           version=_latest_version(groups, github),
+                           mac_command=config.MAC_INSTALL_COMMAND,
+                           has_mac=any(g['key'] == 'macos' for g in groups),
                            detected=_detect_platform(groups),
                            total_files=sum(len(g['files']) for g in groups))
 
@@ -1095,12 +1303,16 @@ def _detect_platform(groups):
     return None
 
 
-def _latest_version():
-    """取下载清单里最新的版本号用于页面标语（识别失败返回 None）。"""
-    for group in _list_download_groups():
+def _latest_version(groups, github=None):
+    """页面标语用的版本号：GitHub Release 的 tag 优先，其次文件名里的版本。"""
+    tag_version = _version_of((github or {}).get('tag'))
+    if tag_version:
+        return '.'.join(str(part) for part in tag_version)
+    newest = ()
+    for group in groups:
         for f in group['files']:
-            return f['date']
-    return None
+            newest = max(newest, f['version'])
+    return '.'.join(str(part) for part in newest) if newest else None
 
 
 @app.route('/download/<path:filename>')

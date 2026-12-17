@@ -533,6 +533,18 @@ a { text-decoration: none; }
 .dl-primary-btn > .bi:first-child { font-size: 1.55rem; opacity: .92; }
 .dl-primary-body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .dl-primary-label { font-weight: 700; font-size: 1.02rem; line-height: 1.3; }
+.dl-primary-ver {
+    display: inline-block;
+    margin-left: .4rem;
+    padding: .08rem .48rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .2);
+    border: 1px solid rgba(255, 255, 255, .34);
+    font-size: .82rem;
+    font-weight: 700;
+    line-height: 1.3;
+    vertical-align: 1px;
+}
 .dl-primary-meta {
     font-size: .8rem;
     opacity: .82;
@@ -587,6 +599,31 @@ a { text-decoration: none; }
     padding: .02rem .45rem;
     color: #78716c;
 }
+.dl-version-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem .65rem;
+    margin: 0 0 1rem;
+}
+.dl-version-label {
+    font-size: .82rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: var(--muted);
+}
+.dl-ver-badge {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: .01em;
+    line-height: 1.2;
+    color: var(--brand);
+    background: var(--brand-soft);
+    border: 1px solid rgba(185, 28, 28, .18);
+    border-radius: .4rem;
+    padding: .14rem .55rem;
+}
+.dl-version-text { font-size: .86rem; color: #57534e; }
 
 /* 右侧装饰卡：不承载信息，只交代「本地」这件事 */
 .dl-hero-art { display: flex; justify-content: center; }
@@ -688,6 +725,16 @@ a { text-decoration: none; }
     margin-bottom: .3rem;
 }
 .dl-platform-name { font-weight: 700; font-size: 1rem; letter-spacing: .01em; }
+.dl-ver-tag {
+    font-size: .88rem;
+    font-weight: 800;
+    line-height: 1;
+    padding: .34rem .58rem;
+    border-radius: 999px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    border: 1px solid rgba(185, 28, 28, .2);
+}
 .dl-here-tag {
     font-size: .68rem;
     font-weight: 600;
@@ -768,6 +815,7 @@ a { text-decoration: none; }
 }
 .dl-file:hover { background: #faf8f5; color: var(--brand); }
 .dl-file-name { font-size: .82rem; font-weight: 500; }
+.dl-file-ver { color: var(--brand); font-weight: 700; }
 .dl-file-meta { font-size: .72rem; color: var(--muted); white-space: nowrap; }
 
 @media (max-width: 640px) {
@@ -781,6 +829,67 @@ a { text-decoration: none; }
     .dl-platform-action { grid-column: 1 / -1; margin-top: .7rem; }
     .dl-get-btn { width: 100%; flex-direction: row; gap: .45rem; padding: .58rem 1rem; }
     .dl-get-size { margin-left: auto; }
+}
+
+/* ---------- macOS 未公证：装完要执行的命令 ---------- */
+.dl-mac {
+    margin-top: 1.1rem;
+    background: #fff;
+    border: 1px solid #e6dccc;
+    border-left: 3px solid var(--brand);
+    border-radius: .85rem;
+    padding: .95rem 1.1rem 1rem;
+}
+.dl-mac-head {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-weight: 700;
+    font-size: .9rem;
+    color: #1c1917;
+}
+.dl-mac-head .bi { color: var(--brand); }
+.dl-mac-body {
+    margin: .4rem 0 .7rem;
+    font-size: .85rem;
+    line-height: 1.75;
+    color: #57534e;
+}
+.dl-mac-cmd {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    background: #1c1917;
+    border-radius: .55rem;
+    padding: .5rem .6rem .5rem .8rem;
+}
+.dl-mac-cmd code {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #fafaf9;
+    font-size: .84rem;
+    word-break: break-all;
+}
+.dl-mac-copy {
+    flex: 0 0 auto;
+    border: 1px solid rgba(255, 255, 255, .28);
+    background: rgba(255, 255, 255, .08);
+    color: #fff;
+    font-size: .78rem;
+    border-radius: .4rem;
+    padding: .28rem .7rem;
+    white-space: nowrap;
+}
+.dl-mac-copy:hover { background: rgba(255, 255, 255, .18); }
+.dl-mac-alt {
+    margin: .55rem 0 0;
+    font-size: .8rem;
+    color: var(--muted);
+    line-height: 1.7;
+}
+@media (max-width: 480px) {
+    .dl-mac-cmd { flex-direction: column; align-items: stretch; gap: .45rem; }
+    .dl-mac-copy { align-self: flex-start; }
 }
 
 /* ---------- 完整清单 ---------- */
@@ -833,6 +942,17 @@ a { text-decoration: none; }
     padding: 0;
     word-break: break-all;
 }
+.dl-src {
+    flex: 0 0 auto;
+    font-size: .68rem;
+    border-radius: 999px;
+    padding: .04rem .45rem;
+    background: #f5f5f4;
+    color: #78716c;
+    white-space: nowrap;
+}
+.dl-src--github { background: #f1f5f9; color: #475569; }
+.dl-src--local { background: var(--accent-soft); color: #115e59; }
 .dl-all-meta { font-size: .74rem; color: var(--muted); white-space: nowrap; }
 .dl-all-dl { color: var(--brand); font-size: .85rem; }
 

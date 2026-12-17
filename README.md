@@ -46,8 +46,11 @@ data/ip2region.xdb   离线 IP 地域库（11MB，启动时读入内存）
 data/admin_key.txt   统计后台密钥（未设 ADMIN_STATS_KEY 时自动生成）
 data/downloads/      桌面版安装包，放进去 /download 页自动列出
 seeds/               公共族谱种子 CSV
+scripts/             sync-releases.mjs：生成安装包快照
 web/templates/       Jinja2 模板
 web/static/          CSS / JS / 截图 / 二维码
+web/static/releases.json  最新 Release 的安装包快照（GitHub 取数失败时的兜底）
+var/github-release.json   上次成功取到的 GitHub Release（运行时缓存，可删）
 deploy/              gunicorn、systemd、nginx 配置
 ```
 
@@ -72,21 +75,54 @@ deploy/              gunicorn、systemd、nginx 配置
 
 ## 下载页的三个渠道
 
-按需组合，都为可选：
+安装包的主分发地是 GitHub Releases（公开仓库 `mugbya/genealogy-tree`），
+本地目录与腾讯云 COS 是可选镜像，页面把三个渠道合并成一份清单：
 
-1. **本地目录**：把安装包放进 `data/downloads/`，`/download` 立刻列出。
-2. **腾讯云 COS**：设 `COS_DOWNLOAD_BASE`（桶需允许匿名列举），下载直连 CDN。
-3. **GitHub Releases**：设 `GITHUB_REPO_URL`，页面顶部给出 Releases 入口。
+1. **GitHub Releases**：`GITHUB_REPO_URL`（默认指向本项目桌面版仓库），
+   可写仓库主页、`.git` 地址或 `owner/name`。页面在**服务端**读取最新 Release
+   的 dmg / exe / msi，下载按钮直连 GitHub 资产地址。
+2. **本地目录**：把安装包放进 `data/downloads/`，`/download` 立刻列出，
+   下载走本站（国内访问比 GitHub 快）。
+3. **腾讯云 COS**：设 `COS_DOWNLOAD_BASE`（桶需允许匿名列举），下载直连 CDN。
+
+### 为什么不让浏览器直连 GitHub API
+
+匿名调用 `api.github.com` 是每 IP 每小时 60 次，公共出口 IP 经常早就被刷成
+403。所以 `/download` 页**全程只访问本站**，GitHub 取数发生在 Flask 进程里：
+
+- 取数成功后内存缓存 10 分钟（`GITHUB_RELEASE_CACHE_SECONDS`），
+  同时把结果写到 `var/github-release.json`；
+- 失败后 2 分钟内不再重试（`GITHUB_RELEASE_RETRY_SECONDS`），不会让每个请求干等超时；
+- API 不通时依次回退到磁盘缓存、仓库内快照 `web/static/releases.json`；
+- 快照由 `.github/workflows/sync-releases.yml` 每 10 分钟生成并同步到服务器
+  （`scripts/sync-releases.mjs`，取不到 API 时改用 `releases.atom` + 资产探测，
+  不消耗配额）。发完新 Release 想立刻刷新可触发
+  `repository_dispatch: release-published`，详见工作流文件头注释。
 
 列表规则：按扩展名识别平台（`.msi/.exe`→Windows、`.dmg/.pkg`→macOS、
-`.AppImage/.deb/.rpm/.tar.gz`→Linux），每个「平台 + 架构 + 安装方式」只留最新一版，
-所以 macOS 的 dmg、Linux 的 AppImage 与 deb 会各自保留，不会互相顶掉。
-Tauri 自动更新用的 `.nsis.zip` / `.msi.zip` / `.app.tar.gz` 不会列出。
+`.AppImage/.deb/.rpm/.tar.gz`→Linux），每个「平台 + 架构 + 安装方式」只留**版本号最高**
+的一份（解析不出文件名里的版本时才退回按时间比较），所以 macOS 的 dmg、Windows 的
+exe 与 msi、Linux 的 AppImage 与 deb 都会各自保留。同版本同时存在时本地镜像优先。
+Tauri 自动更新用的 `.nsis.zip` / `.msi.zip` / `.app.tar.gz` / `.sig` / `latest.json`
+不会列出。
 
 页面按「先替用户选好，再让他改」组织：首屏一个大按钮，服务端按 UA 猜出系统
 （手机/平板没有对应安装包，改推网页版），JS 再用 `navigator.userAgentData`
-校正 Apple Silicon 这类 UA 字符串看不出的架构差异；猜错点「不是这个系统？」
-就落到按系统分组的三栏。要精确文件名的话，底部「全部安装包」折叠区列出原始清单。
+校正架构：服务端默认给 macOS x64（ARM 包在 Intel Mac 上打不开，反过来 Rosetta 能跑），
+支持 UA-CH 的浏览器再把 Apple Silicon 访客换成原生 arm64 包；猜错点「不是这个系统？」
+就落到按系统分组的三栏。要精确文件名的话，底部「全部安装包」折叠区列出原始清单，
+每条都标了来源（GitHub / 本地镜像 / COS 镜像）。
+
+### macOS 装完要执行一条命令
+
+安装包没有 Apple 公证，首次打开会提示「已损坏」或「无法验证开发者」。
+下载页在 macOS 有包时展示这条命令（带一键复制，命令来自 `MAC_INSTALL_COMMAND`）：
+
+```bash
+sudo xattr -cr /Applications/genealogy.app
+```
+
+app 路径可用环境变量 `MAC_APP_PATH` 改（默认 `/Applications/genealogy.app`）。
 
 ## 族谱数据模型
 
@@ -153,7 +189,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # 2. 配置
 cp .env.example .env
 #   至少设置：SECRET_KEY、FLASK_DEBUG=0、ADMIN_STATS_KEY
-#   按需设置：COS_DOWNLOAD_BASE、GITHUB_REPO_URL
+#   GITHUB_REPO_URL 默认已指向 mugbya/genealogy-tree；COS_DOWNLOAD_BASE 按需设置
 
 # 3. 先手工跑一次，确认能建库、能打开页面
 .venv/bin/gunicorn -c deploy/gunicorn.conf.py src.wsgi:app

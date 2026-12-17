@@ -30,7 +30,8 @@
 #   CERTBOT_EMAIL         申请 Let's Encrypt 证书用的邮箱；不填则无邮箱注册，
 #                         证书缺失时部署会自动签发 zupu.mugbya.com 的证书
 #   COS_DOWNLOAD_BASE     腾讯云 COS 下载源（可选，同 .env.example）
-#   GITHUB_REPO_URL       GitHub Releases 备用下载源（可选）
+#   GITHUB_REPO_URL       GitHub Releases 仓库（可选；不设则用 config.py 默认的
+#                         mugbya/genealogy-tree。安装包快照由 sync-releases.yml 维护）
 #
 # 前端静态资源（web/static）随代码一起部署、由 Flask 同端口提供；
 # nginx 只做反代（+可选静态加速），模板见 deploy/zupu.conf。

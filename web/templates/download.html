@@ -15,6 +15,19 @@
                     安装包自带运行环境，装完即用。
                 </p>
 
+                {% if version %}
+                <div class="dl-version-row">
+                    <span class="dl-version-label">最新版本</span>
+                    <span class="dl-ver-badge">v{{ version }}</span>
+                    {% if github and github.date %}
+                    <span class="dl-version-text">{{ github.date }} 发布</span>
+                    {% endif %}
+                    {% if github and github['items'] %}
+                    <span class="dl-version-text">安装包由 GitHub Releases 分发，无需注册</span>
+                    {% endif %}
+                </div>
+                {% endif %}
+
                 {% if detected and detected.platform == 'mobile' %}
                 <div class="dl-primary">
                     <a class="dl-primary-btn" href="{{ url_for('index') }}">
@@ -36,7 +49,7 @@
                        data-platform="{{ detected.platform }}">
                         <i class="bi {{ detected.icon }}"></i>
                         <span class="dl-primary-body">
-                            <span class="dl-primary-label">为 {{ detected.name }} 下载</span>
+                            <span class="dl-primary-label">为 {{ detected.name }} 下载{% if detected.file['version_label'] %}<span class="dl-primary-ver">v{{ detected.file['version_label'] }}</span>{% endif %}</span>
                             <span class="dl-primary-meta" id="dlPrimaryMeta">
                                 {{ detected.file['size'] }} · {{ detected.label }}
                             </span>
@@ -89,7 +102,7 @@
     <section class="dl-platforms" id="dlPlatforms">
         <div class="dl-section-head">
             <h2 class="dl-section-title">按系统选择</h2>
-            <p class="dl-section-sub">同一份数据，三个系统各一个安装包；装法不同的版本折叠在下面。</p>
+            <p class="dl-section-sub">同一份数据，每个系统各一个安装包；装法不同的版本折叠在下面。</p>
         </div>
         <div class="dl-platform-list">
             {% for g in groups %}
@@ -101,6 +114,7 @@
                 <div class="dl-platform-info">
                     <div class="dl-platform-line">
                         <span class="dl-platform-name">{{ g.name }}</span>
+                        {% if g.version_label %}<span class="dl-ver-tag">v{{ g.version_label }}</span>{% endif %}
                         {% if is_current %}<span class="dl-here-tag">你的系统</span>{% endif %}
                         {% if g.arch_count > 1 %}<span class="dl-plat-tag">{{ g.arch_count }} 种架构</span>{% endif %}
                     </div>
@@ -118,14 +132,14 @@
 
                     {% if g.files|length > 1 %}
                     <details class="dl-more">
-                        <summary>还有 {{ g.files|length - 1 }} 个其他版本</summary>
+                        <summary>还有 {{ g.files|length - 1 }} 个其他安装包</summary>
                         <ul class="dl-filelist">
                             {% for f in g['files'] %}
                             {% if f['name'] != g.primary['name'] %}
                             <li>
                                 <a class="dl-file" href="{{ f['url'] }}">
                                     <span class="dl-file-name">
-                                        {{ f['arch_short'] or '通用' }} · {{ f['format_label'] }}
+                                        {% if f['version_label'] %}<span class="dl-file-ver">v{{ f['version_label'] }}</span> · {% endif %}{{ f['arch_short'] or '通用' }} · {{ f['format_label'] }}
                                     </span>
                                     <span class="dl-file-meta">{{ f['size'] }} · {{ f['date'] }}</span>
                                 </a>
@@ -150,6 +164,28 @@
         </div>
     </section>
 
+    {# ===== macOS 未公证：装完要敲一条命令，放在下载按钮下面最显眼 ===== #}
+    {% if has_mac %}
+    <section class="dl-mac" id="dlMac">
+        <div class="dl-mac-head">
+            <i class="bi bi-apple"></i>
+            macOS 装好后要执行一条命令
+        </div>
+        <p class="dl-mac-body">
+            安装包没有经过 Apple 公证，直接双击可能提示「已损坏，无法打开」或「无法验证开发者」。
+            把 app 拖进「应用程序」后，打开「终端」执行下面这条命令并输入开机密码，然后再打开应用。
+        </p>
+        <div class="dl-mac-cmd">
+            <code id="dlMacCommand">{{ mac_command }}</code>
+            <button type="button" class="dl-mac-copy" id="dlMacCopy"
+                    aria-label="复制命令">复制</button>
+        </div>
+        <p class="dl-mac-alt">
+            每次安装或更新后执行一次即可；也可以在「系统设置 → 隐私与安全性」里点「仍要打开」。
+        </p>
+    </section>
+    {% endif %}
+
     {# ===== 完整清单：给要精确文件名的人 ===== #}
     <section class="dl-all" id="dlAll">
         <details class="dl-all-details">
@@ -163,8 +199,9 @@
                     <i class="bi {{ g.icon }}"></i> {{ g.name }}
                 </div>
                 {% for f in g['files'] %}
-                <a class="dl-all-row" href="{{ f['url'] }}">
+                <a class="dl-all-row" href="{{ f['url'] }}" rel="noopener">
                     <code class="dl-all-name">{{ f['name'] }}</code>
+                    <span class="dl-src dl-src--{{ f['source'] }}">{{ f['source_label'] }}</span>
                     <span class="dl-all-meta">{{ f['size'] }} · {{ f['date'] }}</span>
                     <span class="dl-all-dl"><i class="bi bi-download"></i></span>
                 </a>
@@ -213,7 +250,8 @@
             </div>
             <div>
                 <span class="dl-note-os"><i class="bi bi-apple"></i> macOS</span>
-                打开 dmg 拖进「应用程序」→ 首次启动被拦 → 系统设置 → 隐私与安全性 → 「仍要打开」。
+                打开 dmg 拖进「应用程序」→ 首次启动被拦 → 执行上面的 <code>xattr</code> 命令，
+                或到系统设置 → 隐私与安全性 → 「仍要打开」。
             </div>
             <div>
                 <span class="dl-note-os"><i class="bi bi-ubuntu"></i> Linux</span>
@@ -288,41 +326,72 @@
         });
     })();
 
-    // 二、用 UA-CH 校正架构：Apple Silicon 的 UA 字符串仍写 Intel，
-    //     只有 userAgentData 能区分。修正不了就保留服务端的判断。
+    // 二、用 UA-CH 校正架构：所有 Mac 的 UA 字符串都写 Intel，只有
+    //     userAgentData 能区分。两个方向都要校正：服务端默认推 x64
+    //     （ARM 包在 Intel Mac 上打不开，反过来能靠 Rosetta 跑），
+    //     支持 UA-CH 的浏览器再把 Apple Silicon 访客换成原生 arm64 包。
+    //     Safari 没有 UA-CH，保留服务端的保守选项。
     (function () {
         var btn = document.getElementById('dlPrimaryBtn');
-        var meta = document.getElementById('dlPrimaryMeta');
-        var picked = document.getElementById('dlPrimaryPicked');
-        if (!btn || !meta) return;
+        if (!btn) return;
         var platform = btn.dataset.platform;
+        if (platform !== 'macos') return;
         var uaData = navigator.userAgentData;
         if (!uaData || !uaData.getHighEntropyValues) return;
-        uaData.getHighEntropyValues(['architecture', 'bitness'])
+        uaData.getHighEntropyValues(['architecture'])
             .then(function (v) {
-                var isArm = v.architecture === 'arm';
-                // 页面上该平台的候选链接：优先同架构的安装包
-                var target = document.querySelector(
-                    '.dl-platform[data-platform="' + platform + '"] .dl-get-btn');
-                if (!target) return;
-                var wantArm = isArm;
-                var href = target.getAttribute('href') || '';
-                var looksArm = /arm64|aarch64/i.test(href);
-                if (wantArm !== looksArm && isArm) {
-                    // 需要 ARM 包但主推的不是 → 去展开列表找一条 ARM 链接
-                    var list = document.querySelectorAll(
-                        '.dl-platform[data-platform="' + platform + '"] .dl-file');
-                    for (var i = 0; i < list.length; i++) {
-                        if (/arm64|aarch64/i.test(list[i].getAttribute('href') || '')) {
-                            btn.href = list[i].href;
-                            var label = list[i].querySelector('.dl-file-name');
-                            if (label && picked) picked.textContent = label.textContent.trim();
-                            return;
-                        }
-                    }
+                var wantArm = v.architecture === 'arm';
+                if (/arm64|aarch64/i.test(btn.getAttribute('href') || '') === wantArm) {
+                    return;
+                }
+                // 在「按系统选择」里找同架构的链接（折叠列表里的链接照样能取到）
+                var scope = document.querySelector(
+                    '.dl-platform[data-platform="' + platform + '"]');
+                if (!scope) return;
+                var links = scope.querySelectorAll('a[href]');
+                for (var i = 0; i < links.length; i++) {
+                    var href = links[i].getAttribute('href') || '';
+                    if (/arm64|aarch64/i.test(href) !== wantArm) continue;
+                    btn.href = href;
+                    var nameEl = links[i].querySelector('.dl-file-name');
+                    var metaEl = links[i].querySelector('.dl-file-meta');
+                    var picked = document.getElementById('dlPrimaryPicked');
+                    var meta = document.getElementById('dlPrimaryMeta');
+                    if (nameEl && picked) picked.textContent = nameEl.textContent.trim();
+                    if (metaEl && meta) meta.textContent = metaEl.textContent.trim();
+                    return;
                 }
             })
             .catch(function () { /* 静默失败，保留服务端判断 */ });
+    })();
+
+    // 三、复制 macOS 命令：没有剪贴板权限（或非 HTTPS）时退化为选中文本
+    (function () {
+        var btn = document.getElementById('dlMacCopy');
+        var cmd = document.getElementById('dlMacCommand');
+        if (!btn || !cmd) return;
+
+        function reset(label) {
+            btn.textContent = label;
+            setTimeout(function () { btn.textContent = '复制'; }, 2000);
+        }
+        function selectAndHint() {
+            var range = document.createRange();
+            range.selectNodeContents(cmd);
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            reset('已选中，按 ⌘C');
+        }
+        btn.addEventListener('click', function () {
+            if (!navigator.clipboard || !navigator.clipboard.writeText) {
+                selectAndHint();
+                return;
+            }
+            navigator.clipboard.writeText(cmd.textContent).then(
+                function () { reset('已复制'); },
+                selectAndHint);
+        });
     })();
 </script>
 {% endblock %}

@@ -1,0 +1,88 @@
+name: Sync releases
+
+# 定时把最新 Release 的安装包清单写进 web/static/releases.json 并同步到服务器。
+#
+# 背景：/download 页在服务端取数，页面本身不直连 api.github.com。服务端匿名
+# 调用 GitHub API 有 60 次/小时的限额，且服务器网络不一定能稳定访问；
+# 拿不到 API 时 Flask 会回退读这份同源快照。让快照自动跟随最新 Release，
+# 用户看到的就始终是当前版本，而不是发版时的手工快照。
+#
+# 触发方式：
+#   - 每 10 分钟自动同步一次
+#   - Actions 页面手动触发
+#   - 发完 Release 后可以调 repository_dispatch(release-published) 立即刷新：
+#     gh api repos/mugbya/genealogy-web/dispatches \
+#       -f event_type=release-published
+#
+# 可选 Secret：RELEASES_TOKEN —— 有权限读取 mugbya/genealogy-tree 的 PAT。
+# 不配置也能跑：脚本会退回到 releases.atom + 资产探测，不消耗 API 配额。
+#
+# 部署相关 Secrets / Variables 与 deploy.yml 完全一致：
+#   SSH_HOST / SSH_USER / SSH_PRIVATE_KEY / SSH_PORT，变量 DEPLOY_PATH。
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [release-published]
+
+# 与 deploy.yml 共用同一个并发组，避免两次 rsync 同时写服务器
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/genealogy-web' }}
+
+jobs:
+  sync:
+    name: Sync releases.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate releases.json
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: node scripts/sync-releases.mjs
+
+      # 快照有变化才提交，避免每 10 分钟一条空提交
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- web/static/releases.json; then
+            echo "releases.json 无变化，跳过提交"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add web/static/releases.json
+          git commit -m "chore: 同步 releases.json（$(node -p "require('./web/static/releases.json').tag")）"
+          # 别的提交可能刚好先合入，push 失败时先 rebase 再推一次
+          git push || (git pull --rebase --autostash origin main && git push)
+
+      # GITHUB_TOKEN 推送的提交不会触发 deploy.yml，这里直接把文件同步上线。
+      # Flask 读取该文件来兜底清单，不需要重启服务。
+      - name: Deploy releases.json
+        run: |
+          if [ -z "${{ secrets.SSH_HOST }}" ] || [ -z "${{ secrets.SSH_USER }}" ]; then
+            echo "::warning::缺少 SSH_HOST / SSH_USER，跳过同步到服务器"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          TARGET="${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}"
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new \
+            "$TARGET" "test -d '$DEPLOY_PATH/web/static'" || {
+              echo "::warning::服务器上没有 $DEPLOY_PATH/web/static，先跑一次 Deploy 工作流"
+              exit 0
+            }
+          rsync -az \
+            -e "ssh -i $HOME/.ssh/deploy_key -p $SSH_PORT -o StrictHostKeyChecking=accept-new" \
+            web/static/releases.json "$TARGET:$DEPLOY_PATH/web/static/releases.json"
+          echo "✅ releases.json 已同步（$(node -p "require('./web/static/releases.json').tag")）"

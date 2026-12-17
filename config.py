@@ -84,9 +84,19 @@ SEED_PUBLIC_TREE_SURNAME = '贾'
 COS_DOWNLOAD_BASE = os.environ.get('COS_DOWNLOAD_BASE', '')
 COS_LIST_CACHE_SECONDS = 60
 
-# GitHub Releases 备用下载渠道（可选）
-GITHUB_REPO_URL = os.environ.get('GITHUB_REPO_URL', '')
+# GitHub Releases 下载渠道：桌面版安装包的主要分发地（公开仓库，无需登录）。
+# 可以写仓库主页（https://github.com/owner/name）、.git 地址或 owner/name。
+# 页面在服务端取数：成功后缓存 10 分钟，失败后 2 分钟内不再重试；
+# 拿不到 API 时依次回退 var/github-release.json 与 web/static/releases.json。
+GITHUB_REPO_URL = os.environ.get(
+    'GITHUB_REPO_URL', 'https://github.com/mugbya/genealogy-tree')
 GITHUB_RELEASE_CACHE_SECONDS = 600
+GITHUB_RELEASE_RETRY_SECONDS = 120
+
+# macOS 安装包未做 Apple 公证：装好后需要清除 Gatekeeper 隔离属性，
+# 下载页会把这条命令显示出来（用户可以一键复制）。
+MAC_APP_PATH = os.environ.get('MAC_APP_PATH', '/Applications/genealogy.app')
+MAC_INSTALL_COMMAND = 'sudo xattr -cr ' + MAC_APP_PATH
 
 # ---------------------------------------------------------------------------
 # 上传限制
