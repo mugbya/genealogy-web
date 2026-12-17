@@ -59,7 +59,9 @@ echo "==> 安装 Python 依赖"
 .venv/bin/pip install -r requirements.txt -q
 
 # 2. 写 .env（0600，每次部署以 Actions 参数为准，覆盖旧值）
-#    umask 只作用于这段子 shell，避免影响后面 mkdir 建出 700 的目录
+#    umask 只作用于这段子 shell，避免影响后面 mkdir 建出 700 的目录。
+#    注意：子 shell 里不能用「[ -n x ] && echo」的写法，条件不成立时整段
+#    子 shell 返回非零，set -e 会直接中止部署，所以统一用 if。
 (
     umask 077
     {
@@ -67,12 +69,22 @@ echo "==> 安装 Python 依赖"
         echo "FLASK_PORT=$APP_PORT"
         echo "FLASK_DEBUG=0"
         echo "SECRET_KEY=$SECRET_KEY"
-        [ -n "${SESSION_LIFETIME:-}" ] && echo "SESSION_LIFETIME=$SESSION_LIFETIME"
+        if [ -n "${SESSION_LIFETIME:-}" ]; then
+            echo "SESSION_LIFETIME=$SESSION_LIFETIME"
+        fi
         echo "SITE_NAME=$SITE_NAME"
-        [ -n "${ADMIN_STATS_KEY:-}" ] && echo "ADMIN_STATS_KEY=$ADMIN_STATS_KEY"
-        [ -n "${FORWARDED_ALLOW_IPS:-}" ] && echo "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"
-        [ -n "${COS_DOWNLOAD_BASE:-}" ] && echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
-        [ -n "${GITHUB_REPO_URL:-}" ] && echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
+        if [ -n "${ADMIN_STATS_KEY:-}" ]; then
+            echo "ADMIN_STATS_KEY=$ADMIN_STATS_KEY"
+        fi
+        if [ -n "${FORWARDED_ALLOW_IPS:-}" ]; then
+            echo "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"
+        fi
+        if [ -n "${COS_DOWNLOAD_BASE:-}" ]; then
+            echo "COS_DOWNLOAD_BASE=$COS_DOWNLOAD_BASE"
+        fi
+        if [ -n "${GITHUB_REPO_URL:-}" ]; then
+            echo "GITHUB_REPO_URL=$GITHUB_REPO_URL"
+        fi
     } > .env
 )
 $SUDO chown "$SERVICE_USER:$SERVICE_USER" .env
@@ -215,7 +227,9 @@ PY
     fi
 else
     if [ "${NGINX_MANAGE:-1}" = "1" ]; then
-        [ -n "${NGINX_SERVER_NAME:-}" ] && echo "!! 未找到 nginx，跳过反向代理配置（可设 NGINX_MANAGE=0 或自行安装 nginx）" >&2
+        if [ -n "${NGINX_SERVER_NAME:-}" ]; then
+            echo "!! 未找到 nginx，跳过反向代理配置（可设 NGINX_MANAGE=0 或自行安装 nginx）" >&2
+        fi
     else
         echo "==> NGINX_MANAGE=0，跳过 nginx 配置管理"
     fi
