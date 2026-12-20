@@ -2,7 +2,7 @@
   "repo": "mugbya/genealogy-tree",
   "tag": "v1.0.3",
   "releaseDate": "2026-12-17",
-  "notes": "",
+  "notes": "安装包见下方 Assets；应用内自动更新通过 GitHub Releases 的 latest.json 分发。\n",
   "files": [
     {
       "name": "genealogy_1.0.3_aarch64.dmg",
@@ -11,15 +11,15 @@
       "date": "2026-12-17"
     },
     {
-      "name": "genealogy_1.0.3_x64.dmg",
-      "url": "https://github.com/mugbya/genealogy-tree/releases/download/v1.0.3/genealogy_1.0.3_x64.dmg",
-      "size": 11290951,
-      "date": "2026-12-17"
-    },
-    {
       "name": "genealogy_1.0.3_x64-setup.exe",
       "url": "https://github.com/mugbya/genealogy-tree/releases/download/v1.0.3/genealogy_1.0.3_x64-setup.exe",
       "size": 6332010,
+      "date": "2026-12-17"
+    },
+    {
+      "name": "genealogy_1.0.3_x64.dmg",
+      "url": "https://github.com/mugbya/genealogy-tree/releases/download/v1.0.3/genealogy_1.0.3_x64.dmg",
+      "size": 11290951,
       "date": "2026-12-17"
     },
     {
